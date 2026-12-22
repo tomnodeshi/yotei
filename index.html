@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>12/27-28 みんなの予定</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3c4043;background:#fff;padding-bottom:70px}
+header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:5;padding:8px 12px}
+.days{display:flex;gap:18px}.days button{border:0;background:none;text-align:center;font-size:12px;color:#70757a}
+.days b{display:block;font-size:24px;font-weight:400;width:42px;line-height:42px;border-radius:50%;color:#3c4043}
+.days .on b{background:#1a73e8;color:#fff}
+#now{font-size:13px;margin-top:4px}
+#grid{position:relative;height:1180px;margin-top:8px}
+.h{position:absolute;left:44px;right:0;border-top:1px solid #e3e3e3}
+.h span{position:absolute;left:-42px;top:-8px;font-size:12px;color:#70757a;width:36px;text-align:right}
+.house{position:absolute;left:48px;width:30px;border-radius:6px;font-size:12px;writing-mode:vertical-rl;text-align:center;line-height:30px;overflow:hidden;background:#ceead6;color:#0d652d}
+.house.ng{background:#dadce0;color:#3c4043;cursor:pointer}
+#area{position:absolute;left:82px;right:6px;top:0;bottom:0}
+.ev{position:absolute;border-radius:8px;color:#fff;font-size:13px;padding:3px 6px;overflow:hidden;border:1px solid #fff;cursor:pointer;line-height:1.35}
+.line{position:absolute;left:44px;right:0;border-top:2px solid #ea4335;z-index:3;pointer-events:none}
+.line:before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:#ea4335}
+.page{padding:12px}.card{border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin-bottom:8px}
+small{color:#70757a}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ddd;z-index:6}
+nav button{flex:1;border:0;background:none;padding:16px;font-size:15px;color:#70757a}nav .on{color:#1a73e8;font-weight:700}
+#plus{position:fixed;right:18px;bottom:76px;width:58px;height:58px;border:0;border-radius:16px;background:#d3e3fd;color:#0842a0;font-size:32px;box-shadow:0 3px 8px #0004;z-index:6}
+#mic{position:fixed;right:18px;bottom:144px;width:58px;height:58px;border:0;border-radius:16px;background:#1a73e8;font-size:26px;box-shadow:0 3px 8px #0004;z-index:6}
+textarea{width:100%;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:8px}
+.col{position:absolute;top:0;bottom:0;border-left:1px solid #e3e3e3}
+.ev .t{font-size:11px}
+#names{overflow:hidden;margin:6px -12px -8px}.row{display:flex;padding:4px 6px 4px 48px;font-size:13px;font-weight:700}.hs{width:34px;flex:none}.nm{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
+dialog{border:0;border-radius:16px;width:92%;max-width:400px;padding:16px;box-shadow:0 8px 30px #0005}
+label{display:block;font-size:13px;margin-top:10px}
+input,select{width:100%;font-size:16px;padding:8px;margin-top:2px;border:1px solid #ccc;border-radius:8px;background:#fff}
+.btn{border:0;border-radius:20px;padding:10px 18px;font-size:15px;background:#1a73e8;color:#fff;margin-top:12px}
+.sub{background:#eee;color:#333}.red{background:#d93025}
+</style></head><body>
+<header><div class="days"><button id="d27">日<b>27</b></button><button id="d28">月<b>28</b></button></div><div id="now">読み込み中…</div><div id="names"></div></header>
+<main id="main"></main>
+<button id="mic" aria-label="話して入力">🎤</button>
+<button id="plus" aria-label="予定を追加">＋</button>
+<nav><button data-v="cal">予定</button><button data-v="msg">連絡</button><button data-v="map">場所</button></nav>
+<dialog id="dlg"></dialog>
+<script>
+let HOUSE='家';
+const ALL='みんな', PX=48, COLORS=['#039be5','#d50000','#0b8043','#8e24aa','#e67c73','#f09300','#3f51b5','#616161'];
+let data=null, day=27, view='cal', busy=false;
+const $=s=>document.querySelector(s);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const hm=m=>Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
+const color=w=>w===ALL?'#5f6368':COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
+const API='https://script.google.com/macros/s/AKfycbzCfzY_1zJ3WxZJyOf3RNMrga7aS2GeyjqN-G3LHxKlGCGFyAoGW8NGniHBzu2Pm4cg1Q/exec';
+// 合言葉はリンクの #k= から読む（コードには書かない）
+function readKey(){
+  const m=location.hash.match(/k=([^&]+)/);
+  try{if(m)localStorage.setItem('k',m[1]);return m?m[1]:localStorage.getItem('k')||''}catch(e){return m?m[1]:''}
+}
+const KEY=readKey();
+const online=true;
+async function api(fn,args){
+  const res=await fetch(API,{method:'POST',body:JSON.stringify({k:KEY,fn,args})});
+  const j=await res.json();
+  if(j.error)throw new Error(j.error);
+  if(j.data.house)HOUSE=j.data.house;
+  return j.data;
+}
+let queue=Promise.resolve(), waiting=0;
+function call(fn,...args){
+  waiting++;busy=true;
+  queue=queue.then(()=>api(fn,args)).then(d=>{data=d;render()})
+    .catch(e=>alert('保存・読み込みに失敗しました：'+e.message))
+    .finally(()=>{busy=--waiting>0});
+}
+// 同じ人の同じ内容が続くときは1つにまとめる
+function merged(list){
+  const out=[];
+  [...list].sort((a,b)=>a.who.localeCompare(b.who)||a.text.localeCompare(b.text)||a.s-b.s).forEach(v=>{
+    const p=out[out.length-1];
+    if(p&&p.who===v.who&&p.text===v.text&&v.s<=p.e){p.e=Math.max(p.e,v.e);p.src.push(v)}else out.push({...v,src:[v]});
+  });
+  return out;
+}
+function lanes(list){
+  list.sort((a,b)=>a.s-b.s||b.e-a.e);
+  let group=[],ends=[],until=0;
+  const close=()=>{group.forEach(v=>v.n=ends.length);group=[];ends=[]};
+  list.forEach(v=>{
+    if(v.s>=until)close();
+    let i=ends.findIndex(t=>t<=v.s);if(i<0)i=ends.length;
+    ends[i]=v.e;v.lane=i;group.push(v);until=Math.max(until,v.e);
+  });
+  close();return list;
+}
+function nowInfo(){
+  const t=new Date(Date.now()+9*3600e3), md=(t.getUTCMonth()+1)+'/'+t.getUTCDate();
+  return {day:md==='12/27'?27:md==='12/28'?28:0, min:t.getUTCHours()*60+t.getUTCMinutes()};
+}
+function header(){
+  $('#d27').className=day===27?'on':'';$('#d28').className=day===28?'on':'';
+  const n=nowInfo();
+  if(!n.day){$('#now').textContent='当日になると「今の状況」がここに出ます';return}
+  const active=data.events.filter(v=>v.day===n.day&&v.s<=n.min&&n.min<v.e);
+  const away=new Set(active.map(v=>v.who));
+  const here=away.has(ALL)?[]:data.members.filter(m=>!away.has(m));
+  $('#now').textContent='今：'+HOUSE+'は'+(away.has(HOUSE)?'使えません':'空いています')+'／予定なし：'+(here.join('・')||'なし');
+}
+function calendar(main){
+  const g=el('div');g.id='grid';
+  for(let h=0;h<=24;h++){const l=el('div','h');l.style.top=h*PX+'px';l.appendChild(el('span',null,h+':00'));g.appendChild(l)}
+  const list=data.events.filter(v=>v.day===day);
+  // 家：使えない時間以外は「空き」
+  let t=0;
+  const seg=(s,e,v)=>{const d=el('div','house'+(v?' ng':''),v?'不可 '+v.text:'家 空き');d.style.top=s*PX/60+1+'px';d.style.height=(e-s)*PX/60-2+'px';if(v)d.onclick=()=>edit(v.src[0]);g.appendChild(d)};
+  merged(list.filter(v=>v.who===HOUSE)).sort((a,b)=>a.s-b.s).forEach(v=>{if(v.s>t)seg(t,v.s);if(v.e>t){seg(Math.max(t,v.s),v.e,v);t=v.e}});
+  if(t<1440)seg(t,1440);
+  const area=el('div');area.id='area';
+  const cols=Math.max(1,data.members.length);
+  g.style.minWidth=82+cols*58+'px';
+  data.members.forEach((m,i)=>{
+    const c=el('div','col');c.style.left=i*100/cols+'%';c.style.width=100/cols+'%';area.appendChild(c);
+    lanes(merged(list.filter(v=>v.who===m||v.who===ALL))).forEach(v=>{
+      const b=el('div','ev');b.style.background=color(v.who);
+      b.style.top=v.s*PX/60+'px';b.style.height=Math.max(22,(v.e-v.s)*PX/60)+'px';
+      b.style.left=v.lane*100/v.n+'%';b.style.width=100/v.n+'%';
+      b.appendChild(el('b',null,v.text));b.appendChild(el('div','t',hm(v.s)+'〜'));b.appendChild(el('div','t',hm(v.e)));
+      b.onclick=()=>edit(v.src[0]);c.appendChild(b);
+    });
+  });
+  g.appendChild(area);
+  const n=nowInfo();if(n.day===day){const l=el('div','line');l.style.top=n.min*PX/60+'px';g.appendChild(l)}
+  main.appendChild(g);
+}
+function select(options,value){const s=el('select');options.forEach(o=>{const x=el('option',null,o[1]);x.value=o[0];s.appendChild(x)});if(value!=null)s.value=value;return s}
+function field(parent,title,input){const l=el('label',null,title);l.appendChild(input);parent.appendChild(l);return input}
+function button(parent,text,cls,fn){const b=el('button','btn '+cls,text);b.type='button';b.style.marginRight='8px';b.onclick=fn;parent.appendChild(b)}
+const names=()=>data.members.map(m=>[m,m]);
+function edit(v){
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,v?'予定を直す':'予定を追加'));
+  const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],v&&v.who));
+  const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],v?v.day:day));
+  const times=max=>{const a=[];for(let m=0;m<=max;m+=30)a.push([m,hm(m)]);return a};
+  const s=field(d,'開始',select(times(1410),v?v.s:1080));
+  const e=field(d,'終了',select(times(1440).slice(1),v?v.e:1140));
+  const tx=field(d,'内容（例：バイト、帰宅）',el('input'));tx.value=v?v.text:'';tx.maxLength=60;
+  button(d,'保存','',()=>{
+    if(+s.value>=+e.value){alert('終了は開始より後にしてください');return}
+    const ev={id:v?v.id:'',who:who.value,day:+dd.value,s:+s.value,e:+e.value,text:tx.value.trim()||'予定あり'};
+    day=ev.day;d.close();
+    if(!online){if(v)Object.assign(v,ev);else data.events.push({...ev,id:String(Date.now())})}
+    call('saveEvent',ev);
+  });
+  if(v)button(d,'削除','red',()=>{if(confirm('この予定を削除しますか？')){d.close();if(!online)data.events=data.events.filter(x=>x!==v);call('deleteEvent',v.id)}});
+  button(d,'閉じる','sub',()=>d.close());
+  d.showModal();
+}
+// 話した文章から 操作・日にち・時刻・人・内容 を読み取る
+function parseSpeech(input, members, defDay, today){
+  let t=input.normalize('NFKC').replace(/正午/g,'12時').replace(/[。、,.]/g,' ');
+  let day=defDay, saidDay=false, op='add';
+  t=t.replace(/(?:12月|12\/)?(27|28)日(?:\([日月]\)|日曜日?|月曜日?)?の?/,(_,d)=>{day=+d;saidDay=true;return ' '});
+  t=t.replace(/(今日|明日)の?/,(_,w)=>{const d=today+(w==='明日'?1:0);if(d===27||d===28){day=d;saidDay=true}return ' '});
+  const re=/(午前|午後|朝|昼|夕方|夜|深夜)?の?\s*(\d{1,2})\s*(?:時(?!間)|:)\s*(半|\d{1,2}分?)?/g;
+  const times=[...t.matchAll(re)].slice(0,2).map(m=>({ap:m[1],h:+m[2],min:m[3]==='半'?30:parseInt(m[3]||'0',10),raw:m[0]}));
+  const minutes=(x,isEnd)=>{
+    let h=x.h;
+    if(/午後|夕方|夜|昼/.test(x.ap||'')&&h<12&&!(x.ap==='昼'&&h>=10))h+=12;
+    if(x.ap==='夜'&&x.h===12)h=isEnd?24:0;
+    if(!x.ap&&h>=1&&h<=7)h+=12;
+    return Math.min(1440,h*60+x.min);
+  };
+  let s=null,e=null,oneTime=times.length===1;
+  if(times.length){
+    s=Math.min(1410,minutes(times[0]));
+    if(times[1]){e=minutes(times[1],true);if(e<=s)e=e+720>s&&e+720<=1440?e+720:1440}
+    else e=Math.min(1440,s+60);
+    times.forEach(x=>t=t.replace(x.raw,' '));
+  }
+  // 家の話かどうか
+  let house=false;
+  const ng=/家[^ ]{0,4}?(開けてい?ない|空けてい?ない|開いてい?ない|空いてい?ない|開けない|空けない|開けられない|空けられない|使えない|使えません|使わせない|不可|閉め|無理|だめ|ダメ)/;
+  const ok=/家[^ ]{0,4}?(使える|使えます|空いてい?る|開いてい?る|開けてい?る|空けてい?る|空けて|開けて|空き|大丈夫|OK)/;
+  if(ng.test(t)){house=true}else if(ok.test(t)){house=true;op='open'}
+  if(/削除|消して|消す|消去|取り消|取消|キャンセル|なくして|中止/.test(t)){
+    op=(house&&op==='add')?'open':'delete';
+  }
+  let who=members.filter(m=>t.includes(m));
+  if(house){who=[HOUSE];members.forEach(m=>t=t.split(m).join(' '));t=''}
+  else{
+    who.forEach(m=>t=t.split(m).join('\u0001'));
+    if(/みんな|全員/.test(t)){who=['みんな'];t=t.replace(/(みんな|全員)で?/,'\u0001')}
+  }
+  t=t.replace(/(さん|くん|君|ちゃん)?\u0001(さん|くん|君|ちゃん)?(と|は|が|も|の)?/g,' ')
+     .replace(/(の)?(予定|スケジュール)(を|は)?/g,' ')
+     .replace(/(を)?(削除|消去|取り消し|取消し|キャンセル|中止|消して|消し|消す|なくして)(して)?/g,' ')
+     .replace(/(を)?(削除|消去|取り消し|取消し|キャンセル|中止|消して|消して|消し|消す|なくして)(して)?/g,' ')
+     .replace(/(という)?(設定)?(に)?(して)?(ください|下さい|お願いします|お願い)/g,' ')
+     .replace(/(を)?(追加|登録|入力)(して)?|(を)?入れて|(の)?設定(に)?(して)?/g,' ')
+     .replace(/から|まで/g,' ').replace(/\s+/g,' ').trim().replace(/^(の|は|が|に|を)\s*/,'').replace(/\s*(の|は|が|に|を)$/,'').trim();
+  if(house&&op==='add')t='使えない';
+  return {op,day,saidDay,s,e,oneTime,who,text:t};
+}
+// 「Aさんを追加して」「Bさんを消して」のような人の増減を読み取る。続けて話してもよい（日にち・時刻・予定の話は対象外）
+function parseMember(input, members){
+  const t=input.normalize('NFKC').replace(/[\s、,]/g,'');
+  if(/予定|スケジュール|\d時|\d日|今日|明日/.test(t))return null;
+  const parts=t.replace(/(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(して|する)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?/g,'$&|')
+    .split(/[|。.!]/).filter(p=>p&&!/^(ね|よ|です)$/.test(p));
+  const r={remove:[],add:[]};
+  for(const p of parts){
+    const m=p.replace(/^(そして|それから|あと|次に)/,'').match(/^(?:メンバー(?:に|から|の|で)?)?(.+?)(?:を|も)(?:メンバー(?:に|から)?)?(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(?:して|する)?(?:ください|下さい|ほしい|欲しい|お願いします|お願い)?$/);
+    if(!m)return null;
+    const add=/追加|入れて|増やして|登録/.test(m[2]);
+    const names=m[1].split('と').map(x=>{x=x.replace(/^人[:は]/,'').replace(/(さん|くん|君|ちゃん)$/,'');return x[0]==='人'&&members.includes(x.slice(1))?x.slice(1):x}).filter(Boolean);
+    if(!names.length||names.some(x=>x.length>10||/[のにでがは]|家|みんな|全員/.test(x)&&!members.includes(x)))return null;
+    if(!add&&!names.every(x=>members.includes(x)))return null;
+    r[add?'add':'remove'].push(...names);
+  }
+  return r.add.length||r.remove.length?r:null;
+}
+function confirmMember(r,said){
+  const d=$('#dlg');d.textContent='';
+  d.appendChild(el('b',null,'メンバーを次のように変えますか？'));
+  d.appendChild(el('p',null,'「'+said+'」'));
+  r.remove.forEach(n=>{const i=field(d,'一覧から削除する人',el('input'));i.value=n;i.readOnly=true});
+  const inputs=r.add.map(n=>{const i=field(d,'追加する人（名前が違えば直してください）',el('input'));i.value=n;i.maxLength=20;return i});
+  button(d,'この内容で実行','',()=>{
+    const adds=inputs.map(i=>i.value.trim()).filter(n=>n&&!data.members.includes(n));d.close();
+    if(!online){data.members=data.members.filter(x=>!r.remove.includes(x)).concat(adds);render();return}
+    r.remove.forEach(n=>call('removeMember',n));adds.forEach(n=>call('addMember',n));
+  });
+  button(d,'話し直す','sub',()=>{d.close();voice()});
+}
+// 削除の対象になる予定を探す
+function findTargets(r, events){
+  return events.filter(v=>{
+    if(r.saidDay&&v.day!==r.day)return false;
+    if(r.who.length&&!r.who.includes(v.who))return false;
+    if(!r.who.length&&v.who===HOUSE)return false;
+    if(r.s!=null&&!(r.oneTime?v.s<=r.s&&r.s<v.e:v.s<r.e&&r.s<v.e))return false;
+    if(r.text&&!v.text.includes(r.text)&&!r.text.includes(v.text))return false;
+    return true;
+  });
+}
+function timeOptions(max,value,min=0){const a=[];for(let m=min;m<=max;m+=30)a.push(m);if(!a.includes(value))a.push(value);return a.sort((x,y)=>x-y).map(m=>[m,hm(m)])}
+function voice(){
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'話して予定を入れる'));
+  const state=el('p',null,'下の欄を押し、キーボードのマイクで話してください。');d.appendChild(state);
+  ['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
+  const box=field(d,'話した内容',el('textarea'));box.rows=3;
+  const read=()=>{
+    const mr=parseMember(box.value,data.members);if(mr){confirmMember(mr,box.value);return}
+    const n=nowInfo(), r=parseSpeech(box.value,data.members,day,n.day);
+    if(r.op==='delete'){confirmRemove(r,box.value);return}
+    if(r.op==='open'){openHouse(r,box.value);return}
+    if(r.s==null){alert('時刻が読み取れませんでした。「18時から20時まで」のように話してください');return}
+    check(r,box.value);
+  };
+  let rec=null;
+  button(d,'読み取る','',()=>{if(rec)rec.stop();else read()});
+  button(d,'閉じる','sub',()=>{if(rec){const r=rec;rec=null;r.abort()}d.close()});
+  d.showModal();
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){box.focus();return}
+  // マイクボタンを押した流れのまま録音を始める
+  rec=new SR();rec.lang='ja-JP';rec.interimResults=true;rec.continuous=false;
+  let failed=false;
+  rec.onstart=()=>state.textContent='🔴 聞いています。話してください。';
+  rec.onresult=e=>{box.value=[...e.results].map(x=>x[0].transcript).join('')};
+  rec.onerror=e=>{failed=true;state.textContent=(e.error==='no-speech'?'声が聞き取れませんでした。':'この端末では録音できませんでした（'+e.error+'）。')+'欄を押してキーボードのマイクで話すか、閉じてもう一度🎤を押してください。'};
+  rec.onend=()=>{const mine=rec;rec=null;if(!mine||!d.open||!box.isConnected)return;if(!failed&&box.value.trim())read()};
+  d.addEventListener('close',()=>{if(rec){const r=rec;rec=null;r.abort()}},{once:true});
+  try{rec.start()}catch(e){rec=null;box.focus()}
+}
+function check(r,said){
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'この内容で登録しますか？'));
+  d.appendChild(el('p',null,'「'+said+'」'));
+  const l=el('label',null,'誰の予定？');d.appendChild(l);
+  const boxes=[...data.members,ALL,HOUSE].map(m=>{const w=el('label',null,' '+m),c=el('input');c.type='checkbox';c.value=m;c.checked=r.who.includes(m);c.style.width='auto';w.prepend(c);d.appendChild(w);return c});
+  const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],r.day));
+  const s=field(d,'開始',select(timeOptions(1410,r.s),r.s));
+  const e=field(d,'終了',select(timeOptions(1440,r.e,30),r.e));
+  const tx=field(d,'内容',el('input'));tx.value=r.text;tx.maxLength=60;
+  button(d,'登録','',()=>{
+    const who=boxes.filter(c=>c.checked).map(c=>c.value);
+    if(!who.length){alert('誰の予定か選んでください');return}
+    if(+s.value>=+e.value){alert('終了は開始より後にしてください');return}
+    const list=who.map(w=>({id:'',who:w,day:+dd.value,s:+s.value,e:+e.value,text:tx.value.trim()||'予定あり'}));
+    day=+dd.value;d.close();
+    if(!online)list.forEach(v=>data.events.push({...v,id:String(Math.random())}));
+    call('saveEvents',list);
+  });
+  button(d,'話し直す','sub',()=>{d.close();voice()});
+}
+function apply(removeIds,adds){
+  if(!online){data.events=data.events.filter(v=>!removeIds.includes(v.id));adds.forEach(v=>data.events.push({...v,id:String(Math.random())}))}
+  call('applyChanges',removeIds,adds);
+}
+const label=v=>v.day+'日 '+hm(v.s)+'〜'+hm(v.e)+' '+v.who+' '+v.text;
+function confirmRemove(r,said){
+  const found=findTargets(r,data.events), d=$('#dlg');d.textContent='';
+  d.appendChild(el('b',null,found.length?'この予定を削除しますか？':'当てはまる予定がありません'));
+  d.appendChild(el('p',null,'「'+said+'」'));
+  const boxes=found.map(v=>{const w=el('label',null,' '+label(v)),c=el('input');c.type='checkbox';c.value=v.id;c.checked=true;c.style.width='auto';w.prepend(c);d.appendChild(w);return c});
+  if(found.length)button(d,'削除','red',()=>{const ids=boxes.filter(c=>c.checked).map(c=>c.value);d.close();if(ids.length)apply(ids,[])});
+  button(d,'話し直す','sub',()=>{d.close();voice()});
+}
+// 家を「空き」に戻す。指定の時間だけを空け、前後の「使えない」は残す
+function openHouse(r,said){
+  const s=r.s==null?0:r.s, e=r.s==null?1440:(r.oneTime?1440:r.e);
+  const hit=data.events.filter(v=>v.who===HOUSE&&v.day===r.day&&v.s<e&&s<v.e), rest=[];
+  hit.forEach(v=>{if(v.s<s)rest.push({...v,id:'',e:s});if(v.e>e)rest.push({...v,id:'',s:e})});
+  const d=$('#dlg');d.textContent='';
+  d.appendChild(el('b',null,hit.length?r.day+'日 '+hm(s)+'〜'+hm(e)+' の家を「空き」にしますか？':'その時間の家はすでに空きです'));
+  d.appendChild(el('p',null,'「'+said+'」'));
+  if(hit.length)button(d,'空きにする','',()=>{day=r.day;d.close();apply(hit.map(v=>v.id),rest)});
+  button(d,'話し直す','sub',()=>{d.close();voice()});
+}
+function messages(main){
+  const p=el('div','page');
+  const who=field(p,'名前',select(names(),localStorageGet()));
+  const tx=field(p,'ひとこと（例：10分遅れます）',el('input'));tx.maxLength=200;
+  button(p,'送る','',()=>{if(!tx.value.trim())return;try{localStorage.setItem('me',who.value)}catch(e){}
+    if(!online)data.messages.push({at:'今',who:who.value,text:tx.value});const t=tx.value;tx.value='';call('addMessage',who.value,t)});
+  p.appendChild(el('p'));
+  [...data.messages].reverse().forEach(m=>{const c=el('div','card');c.appendChild(el('small',null,m.at+'　'+m.who));c.appendChild(el('div',null,m.text));p.appendChild(c)});
+  main.appendChild(p);
+}
+function localStorageGet(){try{return localStorage.getItem('me')||undefined}catch(e){}}
+function places(main){
+  const p=el('div','page');
+  data.places.forEach(x=>{const c=el('div','card');c.appendChild(el('b',null,x.name));
+    [['住所',x.address],['最寄り駅',x.station],['乗換',x.route],['メモ',x.memo]].forEach(r=>{if(r[1])c.appendChild(el('div',null,r[0]+'：'+r[1]))});
+    if(x.address){const a=el('a',null,'Googleマップで開く');a.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(x.address);a.target='_blank';a.rel='noopener';c.appendChild(a)}
+    p.appendChild(c)});
+  p.appendChild(el('b',null,'メンバー'));
+  data.members.forEach(m=>{const c=el('div','card',m+'　');button(c,'削除','sub',()=>{if(confirm(m+'さんを一覧から削除しますか？')){if(!online)data.members=data.members.filter(x=>x!==m);call('removeMember',m)}});p.appendChild(c)});
+  const n=field(p,'新しい人の名前',el('input'));n.maxLength=20;
+  button(p,'人を追加','',()=>{const v=n.value.trim();if(!v)return;if(!online)data.members.push(v);call('addMember',v)});
+  main.appendChild(p);
+}
+function render(){
+  if(!data)return;
+  header();
+  const main=$('#main');main.textContent='';
+  const nm=$('#names');nm.textContent='';nm.hidden=view!=='cal';
+  const row=el('div','row');row.appendChild(el('span','hs','家'));
+  data.members.forEach(m=>{const x=el('span','nm',m);x.style.color=color(m);row.appendChild(x)});
+  nm.appendChild(row);row.style.minWidth=82+data.members.length*58+'px';
+  ({cal:calendar,msg:messages,map:places})[view](main);
+  $('#plus').hidden=$('#mic').hidden=view!=='cal';
+  document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.v===view?'on':'');
+}
+addEventListener('scroll',()=>{const r=$('#names').firstChild;if(r)r.style.transform='translateX('+-scrollX+'px)'});
+header_fix();
+function header_fix(){const x=document.querySelector('header');x.style.left='0';x.style.width='100vw'}
+function toMorning(){window.scrollTo(0,8*PX)}
+$('#d27').onclick=()=>{day=27;view='cal';render()};$('#d28').onclick=()=>{day=28;view='cal';render()};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;render();if(view==='cal')toMorning();else window.scrollTo(0,0)});
+$('#mic').onclick=()=>{if(data)voice()};
+$('#plus').onclick=()=>{if(data)edit(null)};
+function start(){
+  if(!KEY){$('#now').textContent='送られたリンク（末尾に合言葉があるもの）から開いてください';return}
+  api('load',[]).then(d=>{data=d;const n=nowInfo();if(n.day)day=n.day;render();toMorning()})
+    .catch(e=>$('#now').textContent='読み込めませんでした：'+e.message);
+}
+start();
+// 30秒ごとに他の人の変更を取り込む（入力中は待つ）
+setInterval(()=>{if(data&&!busy&&!$('#dlg').open&&view==='cal')call('load')},30000);
+</script></body></html>
