@@ -130,7 +130,7 @@ function calendar(main){
 }
 function select(options,value){const s=el('select');options.forEach(o=>{const x=el('option',null,o[1]);x.value=o[0];s.appendChild(x)});if(value!=null)s.value=value;return s}
 function field(parent,title,input){const l=el('label',null,title);l.appendChild(input);parent.appendChild(l);return input}
-function button(parent,text,cls,fn){const b=el('button','btn '+cls,text);b.type='button';b.style.marginRight='8px';b.onclick=fn;parent.appendChild(b)}
+function button(parent,text,cls,fn){const b=el('button','btn '+cls,text);b.type='button';b.style.marginRight='8px';b.onclick=fn;parent.appendChild(b);return b}
 const names=()=>data.members.map(m=>[m,m]);
 function edit(v){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,v?'予定を直す':'予定を追加'));
@@ -240,34 +240,77 @@ function findTargets(r, events){
   });
 }
 function timeOptions(max,value,min=0){const a=[];for(let m=min;m<=max;m+=30)a.push(m);if(!a.includes(value))a.push(value);return a.sort((x,y)=>x-y).map(m=>[m,hm(m)])}
-function voice(){
-  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'話して予定を入れる'));
-  const state=el('p',null,'下の欄を押し、キーボードのマイクで話してください。');d.appendChild(state);
-  ['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
-  const box=field(d,'話した内容',el('textarea'));box.rows=3;
-  const read=()=>{
-    const mr=parseMember(box.value,data.members);if(mr){confirmMember(mr,box.value);return}
-    const n=nowInfo(), r=parseSpeech(box.value,data.members,day,n.day);
-    if(r.op==='delete'){confirmRemove(r,box.value);return}
-    if(r.op==='open'){openHouse(r,box.value);return}
-    if(r.s==null){alert('時刻が読み取れませんでした。「18時から20時まで」のように話してください');return}
-    check(r,box.value);
-  };
-  let rec=null;
-  button(d,'読み取る','',()=>{if(rec)rec.stop();else read()});
-  button(d,'閉じる','sub',()=>{if(rec){const r=rec;rec=null;r.abort()}d.close()});
-  d.showModal();
+// 聞き直しのときは、分かっている部分を残して足りない部分だけ埋める
+function mergeDraft(a,b){
+  const r={...a};
+  if(b.saidDay){r.day=b.day;r.saidDay=true}
+  if(b.s!=null){r.s=b.s;r.e=b.e;r.oneTime=b.oneTime}
+  if(!a.who.length&&b.who.length)r.who=b.who;
+  if(!a.text&&b.text)r.text=b.text.replace(/(です|だよ)$/,'');
+  return r;
+}
+function known(r){
+  const a=[r.day+'日'];
+  if(r.s!=null)a.push(hm(r.s)+'〜'+hm(r.e));
+  if(r.who.length)a.push(r.who.join('・'));
+  if(r.text)a.push(r.text);
+  return a.join('、');
+}
+function voice(draft,ask){
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,ask||'話して予定を入れる'));
+  if(draft)d.appendChild(el('p',null,'分かっていること：'+known(draft)));
+  const state=el('p');d.appendChild(state);
+  const heard=el('p');heard.style.fontSize='18px';d.appendChild(heard);
+  if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SR){box.focus();return}
-  // マイクボタンを押した流れのまま録音を始める
-  rec=new SR();rec.lang='ja-JP';rec.interimResults=true;rec.continuous=false;
-  let failed=false;
-  rec.onstart=()=>state.textContent='🔴 聞いています。話してください。';
-  rec.onresult=e=>{box.value=[...e.results].map(x=>x[0].transcript).join('')};
-  rec.onerror=e=>{failed=true;state.textContent=(e.error==='no-speech'?'声が聞き取れませんでした。':'この端末では録音できませんでした（'+e.error+'）。')+'欄を押してキーボードのマイクで話すか、閉じてもう一度🎤を押してください。'};
-  rec.onend=()=>{const mine=rec;rec=null;if(!mine||!d.open||!box.isConnected)return;if(!failed&&box.value.trim())read()};
-  d.addEventListener('close',()=>{if(rec){const r=rec;rec=null;r.abort()}},{once:true});
-  try{rec.start()}catch(e){rec=null;box.focus()}
+  let rec=null;
+  const stop=()=>{if(rec){const r=rec;rec=null;r.abort()}};
+  const handle=text=>{
+    stop();
+    if(!draft){const mr=parseMember(text,data.members);if(mr){confirmMember(mr,text);return}}
+    const n=nowInfo();let r=parseSpeech(text,data.members,draft?draft.day:day,n.day);
+    if(draft)r=mergeDraft(draft,r);
+    r.said=draft?draft.said+'／'+text:text;
+    if(r.op==='delete'){
+      if(!r.who.length&&r.s==null&&!r.text){voice(r,'誰の、何時の予定を消しますか？');return}
+      confirmRemove(r,r.said);return;
+    }
+    if(r.op==='open'){openHouse(r,r.said);return}
+    const lack=[];if(r.s==null)lack.push('時刻');if(!r.who.length)lack.push('誰の予定か');
+    if(lack.length){voice(r,lack.join('と')+'が分かりませんでした。もう一度教えてください');return}
+    check(r,r.said);
+  };
+  const listen=auto=>{
+    if(!SR){state.textContent='この端末では録音できません。「文字で書く」を押してください。';talk.hidden=true;return}
+    let said='',failed=false;heard.textContent='';
+    const mine=rec=new SR();mine.lang='ja-JP';mine.interimResults=true;mine.continuous=false;
+    const idle=()=>{state.textContent='「🎤 話す」を押して話してください。';talk.textContent='🎤 話す'};
+    mine.onstart=()=>{state.textContent='🔴 聞いています。話してください。';talk.textContent='話し終わる'};
+    mine.onresult=e=>{said=[...e.results].map(x=>x[0].transcript).join('');heard.textContent=said};
+    mine.onerror=e=>{
+      failed=true;talk.textContent='🎤 話す';
+      if(e.error==='no-speech')state.textContent='声が聞き取れませんでした。もう一度「🎤 話す」を押してください。';
+      else if(auto)idle();
+      else state.textContent='録音できませんでした（'+e.error+'）。「文字で書く」も使えます。';
+    };
+    mine.onend=()=>{
+      if(rec!==mine)return;rec=null;
+      if(!d.open||!state.isConnected)return;
+      if(!failed){if(said.trim())handle(said);else idle()}
+    };
+    try{mine.start()}catch(e){rec=null;idle()}
+  };
+  const talk=button(d,'🎤 話す','',()=>{if(rec)rec.stop();else listen(false)});
+  const write=button(d,'文字で書く','sub',()=>{
+    stop();write.hidden=true;talk.textContent='🎤 話す';state.textContent='書いて「決定」を押してください。';
+    const box=el('textarea');box.rows=3;box.value=heard.textContent;d.appendChild(box);
+    button(d,'決定','',()=>{if(box.value.trim())handle(box.value)});
+    box.focus();
+  });
+  button(d,'閉じる','sub',()=>{stop();d.close()});
+  d.addEventListener('close',stop,{once:true});
+  if(!d.open)d.showModal();
+  listen(!!draft);
 }
 function check(r,said){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'この内容で登録しますか？'));
