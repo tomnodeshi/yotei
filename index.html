@@ -362,9 +362,42 @@ function known(r){
   if(r.text)a.push(r.text);
   return a.join('、');
 }
-function voice(draft,ask,done){
+// AIの読み取り結果を、確認画面に並べる
+function applyAI(commands,said){
+  const toMin=v=>{const m=/^(\d{1,2}):(\d{2})$/.exec(v||'');return m?Math.min(1440,+m[1]*60+ +m[2]):null};
+  const items=[], lack=new Set();let members=[...data.members];
+  const list=commands.map(c=>{
+    const s0=toMin(c.start), s=s0==null?null:Math.min(1430,s0);let e=toMin(c.end);
+    if(e!=null&&s!=null&&e<=s)e=e+720>s&&e+720<=1440?e+720:1440;
+    const saidDay=c.day===27||c.day===28;
+    return {...c,day:saidDay?c.day:day,saidDay,s,e:s==null?null:(e==null?Math.min(1440,s+60):e),oneTime:e==null,text:(c.title||'').trim(),said};
+  });
+  list.forEach(c=>{
+    const who=c.who.filter(w=>members.includes(w)||w==='みんな');
+    if(c.action==='add_member'){c.who.filter(n=>n&&n.length<=20&&!members.includes(n)).forEach(n=>{items.push({type:'addMember',name:n});members.push(n)})}
+    else if(c.action==='remove_member'){c.who.forEach(n=>{if(members.includes(n)){items.push({type:'removeMember',name:n});members=members.filter(x=>x!==n)}else items.push({type:'none',said:n})})}
+    else if(c.action==='add'){
+      if(!who.length)lack.add('誰の予定か');if(c.s==null)lack.add('時刻');
+      who.forEach(w=>items.push({type:'add',ev:{id:'',who:w,day:c.day,s:c.s,e:c.e,text:c.text||'予定あり'}}));
+    }else if(c.action==='only'){
+      if(!who.length)lack.add('誰の予定か');if(!c.text)lack.add('何の予定にするか');
+      items.push(...onlyItems({...c,who},data.events));
+    }else if(c.action==='delete'){
+      const found=(who.length||c.s!=null||c.text)?findTargets({...c,who},data.events):[];
+      if(found.length)found.forEach(v=>items.push({type:'delete',ev:v}));else items.push({type:'none',said:[c.day+'日',who.join('・'),c.text].filter(Boolean).join(' ')});
+    }else if(c.action==='house_ok')items.push({type:'open',r:{...c,who:[HOUSE]}});
+    else items.push({type:'add',ev:{id:'',who:HOUSE,day:c.day,s:c.s==null?0:c.s,e:c.s==null?1440:c.e,text:'使えない'}});
+  });
+  if(lack.size){voice(null,[...lack].join('と')+'が分かりませんでした。教えてください',null,said);return}
+  if(!items.length){voice(null,'予定の操作が分かりませんでした。もう一度話してください');return}
+  const one=items.length===1&&items[0].type==='add'&&items[0].ev;
+  if(one)check({op:'add',who:[one.who],day:one.day,s:one.s,e:one.e,text:one.text},said);
+  else confirmAll(items,said);
+}
+function voice(draft,ask,done,prior){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,ask||'話して予定を入れる'));
   if(draft)d.appendChild(el('p',null,'分かっていること：'+known(draft)));
+  if(prior)d.appendChild(el('p',null,'聞き取った内容：「'+prior+'」'));
   const state=el('p');d.appendChild(state);
   const heard=el('p');heard.style.fontSize='18px';d.appendChild(heard);
   if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
@@ -373,6 +406,17 @@ function voice(draft,ask,done){
   const stop=()=>{clearTimeout(timer);if(rec){const r=rec;rec=null;r.abort()}};
   const handle=text=>{
     stop();
+    // まずAIで読み取り、使えないときは決まった言葉で読み取る
+    if(!draft&&!done){
+      const full=prior?prior+'。'+text:text;
+      state.textContent='🤖 読み取り中…';talk.hidden=true;write.hidden=true;
+      api('parse',[full,day]).then(res=>{if(d.open&&state.isConnected)applyAI(res.commands,full)})
+        .catch(()=>{if(d.open&&state.isConnected){talk.hidden=false;write.hidden=false;rules(text)}});
+      return;
+    }
+    rules(text);
+  };
+  const rules=text=>{
     if(!draft){
       const mr=parseMember(text,data.members);if(mr){confirmMember(mr,text);return}
       const parts=splitCommands(text);if(parts.length>1){runAll(parts,text);return}
@@ -435,7 +479,7 @@ function voice(draft,ask,done){
   button(d,'閉じる','sub',()=>{stop();d.close()});
   d.addEventListener('close',stop,{once:true});
   if(!d.open)d.showModal();
-  listen(!!draft);
+  listen(!!(draft||prior));
 }
 function check(r,said){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'この内容で登録しますか？'));
