@@ -136,9 +136,8 @@ function edit(v){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,v?'予定を直す':'予定を追加'));
   const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],v&&v.who));
   const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],v?v.day:day));
-  const times=max=>{const a=[];for(let m=0;m<=max;m+=30)a.push([m,hm(m)]);return a};
-  const s=field(d,'開始',select(times(1410),v?v.s:1080));
-  const e=field(d,'終了',select(times(1440).slice(1),v?v.e:1140));
+  const s=field(d,'開始',select(timeOptions(1430,v?v.s:1080),v?v.s:1080));
+  const e=field(d,'終了',select(timeOptions(1440,v?v.e:1140,10),v?v.e:1140));
   const tx=field(d,'内容（例：バイト、帰宅）',el('input'));tx.value=v?v.text:'';tx.maxLength=60;
   button(d,'保存','',()=>{
     if(+s.value>=+e.value){alert('終了は開始より後にしてください');return}
@@ -241,7 +240,7 @@ function findTargets(r, events){
     return true;
   });
 }
-function timeOptions(max,value,min=0){const a=[];for(let m=min;m<=max;m+=30)a.push(m);if(!a.includes(value))a.push(value);return a.sort((x,y)=>x-y).map(m=>[m,hm(m)])}
+function timeOptions(max,value,min=0){const a=[];for(let m=min;m<=max;m+=10)a.push(m);if(!a.includes(value))a.push(value);return a.sort((x,y)=>x-y).map(m=>[m,hm(m)])}
 // 一度に話した複数のお願いを、1つずつに分ける
 function splitCommands(input){
   return input.normalize('NFKC')
