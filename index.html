@@ -151,6 +151,15 @@ function edit(v){
   d.showModal();
 }
 // 話した文章から 操作・日にち・時刻・人・内容 を読み取る
+function pickName(t,members){
+  const m=t.match(/^(.*?)(?:と(?:言|い)う|っていう)(?:予定|内容|名前)?(?:に|を|へ)(?:して|し|変え|変更|直し|まとめ|入れ|追加|登録)/)
+    ||t.match(/(?:内容|名前)(?:を|は)([^。、 ]{1,20}?)(?:のみ|だけ)?に(?:して|変え|変更|直し)/);
+  if(!m)return '';
+  let n=m[1].split(/です|ます|ください|下さい|ほしい|欲しい|けど|ので|それを|内容を|内容は|予定を|予定は|予定の|予定に|名前を|時から|分から|時に|分に|分の|時の|\s|、|。/).pop();
+  members.forEach(x=>{n=n.replace(new RegExp('^'+x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(さん|くん|君|ちゃん)?(が|は|の)?'),'')});
+  n=n.replace(/^(の|は|を|に)/,'').trim();
+  return n.length<=20?n:'';
+}
 function parseSpeech(input, members, defDay, today){
   let t=input.normalize('NFKC').replace(/正午/g,'12時').replace(/[。、,.]/g,' ');
   let day=defDay, saidDay=false, op='add';
@@ -158,7 +167,11 @@ function parseSpeech(input, members, defDay, today){
   t=t.replace(/(今日|明日)の?/,(_,w)=>{const d=today+(w==='明日'?1:0);if(d===27||d===28){day=d;saidDay=true}return ' '});
   // 「〇〇のみにして」＝重なっている予定を消して、〇〇だけにする
   const onlyRe=/(のみ|だけ)(の予定)?に(して|する|変更して|変更|変えて|直して|修正して)(おいて)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?/;
-  const only=onlyRe.test(t);if(only)t=t.replace(onlyRe,' ');
+  const onlyOne=/(1|一|ひと)つ(だけ|のみ)?に(して|まとめて?)|にまとめて/;
+  const only=onlyRe.test(t)||onlyOne.test(t)||/(内容|名前)(を|は)[^。、 ]{1,20}?に(して|変え|変更|直し)/.test(t);
+  // 「バスという予定にして」「内容をバスにして」のように名前を言っている部分を取り出す
+  const picked=pickName(t,members);
+  if(only)t=t.replace(onlyRe,' ').replace(onlyOne,' ');
   const re=/(午前|午後|朝|昼|夕方|夜|深夜)?の?\s*(\d{1,2})\s*(?:時(?!間)|:)\s*(半|\d{1,2}分?)?/g;
   const times=[...t.matchAll(re)].slice(0,2).map(m=>({ap:m[1],h:+m[2],min:m[3]==='半'?30:parseInt(m[3]||'0',10),raw:m[0]}));
   const minutes=(x,isEnd)=>{
@@ -197,6 +210,9 @@ function parseSpeech(input, members, defDay, today){
      .replace(/(という)?(設定)?(に)?(して)?(ください|下さい|お願いします|お願い)/g,' ')
      .replace(/(を)?(追加|登録|入力)(して)?|(を)?入れて|(の)?設定(に)?(して)?/g,' ')
      .replace(/から|まで/g,' ').replace(/\s+/g,' ').trim().replace(/^(の|は|が|に|を)\s*/,'').replace(/\s*(の|は|が|に|を)$/,'').trim();
+  if(picked&&!house)t=picked;
+  // 文がそのまま残ったときは予定の名前にせず、聞き直す
+  else if(op==='only'&&(t.length>12||/です|ます|思う|ください|ほしい|欲しい/.test(t)))t='';
   if(house&&op==='add')t='使えない';
   return {op,day,saidDay,s,e,oneTime,who,text:t};
 }
