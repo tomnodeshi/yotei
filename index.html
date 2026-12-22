@@ -377,7 +377,9 @@ function applyAI(commands,said){
     return {...c,day:saidDay?c.day:day,saidDay,s,e:s==null?null:(e==null?Math.min(1440,s+60):e),oneTime:e==null,text:(c.title||'').trim(),said};
   });
   list.forEach(c=>{
-    const who=c.who.filter(w=>members.includes(w)||w==='みんな');
+    let who=c.who.filter(w=>members.includes(w)||w==='みんな');
+    // AIが名前を落としたときは、話した文に出てくる名前を使う
+    if(!who.length&&list.length===1&&(c.action==='add'||c.action==='only'))who=members.filter(m=>said.split(HOUSE).join('').includes(m));
     if(c.action==='add_member'){c.who.filter(n=>n&&n.length<=20&&!members.includes(n)).forEach(n=>{items.push({type:'addMember',name:n});members.push(n)})}
     else if(c.action==='remove_member'){c.who.forEach(n=>{if(members.includes(n)){items.push({type:'removeMember',name:n});members=members.filter(x=>x!==n)}else items.push({type:'none',said:n})})}
     else if(c.action==='add'){
