@@ -570,8 +570,6 @@ function render(){
   document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.v===view?'on':'');
 }
 addEventListener('scroll',()=>{const r=$('#names').firstChild;if(r)r.style.transform='translateX('+-scrollX+'px)'});
-header_fix();
-function header_fix(){const x=document.querySelector('header');x.style.left='0';x.style.width='100vw'}
 function toMorning(){window.scrollTo(0,8*PX)}
 $('#d27').onclick=()=>{day=27;view='cal';render()};$('#d28').onclick=()=>{day=28;view='cal';render()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;render();if(view==='cal')toMorning();else window.scrollTo(0,0)});
