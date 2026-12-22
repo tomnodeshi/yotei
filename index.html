@@ -113,7 +113,7 @@ function calendar(main){
   if(t<1440)seg(t,1440);
   const area=el('div');area.id='area';
   const cols=Math.max(1,data.members.length);
-  g.style.minWidth=82+cols*58+'px';
+  
   data.members.forEach((m,i)=>{
     const c=el('div','col');c.style.left=i*100/cols+'%';c.style.width=100/cols+'%';area.appendChild(c);
     lanes(merged(list.filter(v=>v.who===m||v.who===ALL))).forEach(v=>{
@@ -317,7 +317,8 @@ function confirmAll(items,said){
     if(it.type==='none'){d.appendChild(el('p',null,'× 当てはまる予定がありません：'+it.said));return null}
     const w=el('label'),c=el('input');c.type='checkbox';c.checked=true;c.style.width='auto';w.appendChild(c);
     let name=null;
-    if(it.type==='add')w.append(' 追加：'+label(it.ev));
+    if(it.type==='message')w.append(' 連絡に追加：'+it.who+'「'+it.text+'」');
+    else if(it.type==='add')w.append(' 追加：'+label(it.ev));
     else if(it.type==='delete')w.append(' 削除：'+label(it.ev));
     else if(it.type==='open')w.append(' 家を空きにする：'+it.r.day+'日'+(it.r.s==null?'（終日）':' '+hm(it.r.s)+'から'));
     else if(it.type==='removeMember')w.append(' 人を一覧から削除：'+it.name);
@@ -339,6 +340,9 @@ function confirmAll(items,said){
       }
     });
     d.close();
+    const msgs=on.filter(x=>x.it.type==='message');
+    if(msgs.length&&msgs.length===on.length)view='msg';
+    msgs.forEach(({it})=>call('addMessage',it.who,it.text));
     on.forEach(x=>{if(x.it.type==='removeMember')call('removeMember',x.it.name);else if(x.name&&x.name.value.trim())call('addMember',x.name.value.trim())});
     if(adds.length)day=adds[0].day;
     if(removeIds.length||adds.length)call('applyChanges',removeIds,adds);
@@ -385,6 +389,9 @@ function applyAI(commands,said){
     }else if(c.action==='delete'){
       const found=(who.length||c.s!=null||c.text)?findTargets({...c,who},data.events):[];
       if(found.length)found.forEach(v=>items.push({type:'delete',ev:v}));else items.push({type:'none',said:[c.day+'日',who.join('・'),c.text].filter(Boolean).join(' ')});
+    }else if(c.action==='message'){
+      if(!who.length)lack.add('誰からの連絡か');if(!c.text)lack.add('連絡の内容');
+      else who.forEach(w=>items.push({type:'message',who:w,text:c.text}));
     }else if(c.action==='house_ok')items.push({type:'open',r:{...c,who:[HOUSE]}});
     else items.push({type:'add',ev:{id:'',who:HOUSE,day:c.day,s:c.s==null?0:c.s,e:c.s==null?1440:c.e,text:'使えない'}});
   });
@@ -555,7 +562,7 @@ function render(){
   const nm=$('#names');nm.textContent='';nm.hidden=view!=='cal';
   const row=el('div','row');row.appendChild(el('span','hs','家'));
   data.members.forEach(m=>{const x=el('span','nm',m);x.style.color=color(m);row.appendChild(x)});
-  nm.appendChild(row);row.style.minWidth=82+data.members.length*58+'px';
+  nm.appendChild(row);
   ({cal:calendar,msg:messages,map:places})[view](main);
   $('#plus').hidden=$('#mic').hidden=view!=='cal';
   document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.v===view?'on':'');
