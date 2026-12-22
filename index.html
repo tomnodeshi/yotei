@@ -314,6 +314,7 @@ function confirmAll(items,said){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'まとめて登録しますか？'));
   d.appendChild(el('p',null,'「'+said+'」'));
   const rows=items.map(it=>{
+    if(it.type==='info'){d.appendChild(el('p',null,'× '+it.text));return null}
     if(it.type==='none'){d.appendChild(el('p',null,'× 当てはまる予定がありません：'+it.said));return null}
     const w=el('label'),c=el('input');c.type='checkbox';c.checked=true;c.style.width='auto';w.appendChild(c);
     let name=null;
@@ -322,13 +323,14 @@ function confirmAll(items,said){
     else if(it.type==='delete')w.append(' 削除：'+label(it.ev));
     else if(it.type==='open')w.append(' 家を空きにする：'+it.r.day+'日'+(it.r.s==null?'（終日）':' '+hm(it.r.s)+'から'));
     else if(it.type==='removeMember')w.append(' 人を一覧から削除：'+it.name);
+    else if(it.type==='renameMember'){w.append(' 名前を変更：'+it.name+' → 新しい名前（違えば直せます）');name=el('input');name.value=it.to;name.maxLength=20}
     else{w.append(' 人を追加（名前が違えば直せます）');name=el('input');name.value=it.name;name.maxLength=20}
     d.appendChild(w);if(name)d.appendChild(name);
     return {it,c,name};
   }).filter(Boolean);
   if(rows.length)button(d,'まとめて登録','',()=>{
     const on=rows.filter(x=>x.c.checked), removeIds=[], adds=[], renamed={};
-    on.forEach(x=>{if(x.name)renamed[x.it.name]=x.name.value.trim()});
+    on.forEach(x=>{if(x.name&&x.name.value.trim()){renamed[x.it.name]=x.name.value.trim();if(x.it.type==='renameMember')renamed[x.it.to]=x.name.value.trim()}});
     on.forEach(({it})=>{
       if(it.type==='delete')removeIds.push(it.ev.id);
       else if(it.type==='add')adds.push({...it.ev,who:renamed[it.ev.who]||it.ev.who});
@@ -343,7 +345,7 @@ function confirmAll(items,said){
     const msgs=on.filter(x=>x.it.type==='message');
     if(msgs.length&&msgs.length===on.length)view='msg';
     msgs.forEach(({it})=>call('addMessage',it.who,it.text));
-    on.forEach(x=>{if(x.it.type==='removeMember')call('removeMember',x.it.name);else if(x.name&&x.name.value.trim())call('addMember',x.name.value.trim())});
+    on.forEach(x=>{if(x.it.type==='removeMember')call('removeMember',x.it.name);else if(x.it.type==='renameMember'){if(x.name.value.trim())call('renameMember',x.it.name,x.name.value.trim())}else if(x.name&&x.name.value.trim())call('addMember',x.name.value.trim())});
     if(adds.length)day=adds[0].day;
     if(removeIds.length||adds.length)call('applyChanges',removeIds,adds);
   });
@@ -382,6 +384,12 @@ function applyAI(commands,said){
     if(!who.length&&list.length===1&&(c.action==='add'||c.action==='only'))who=members.filter(m=>said.split(HOUSE).join('').includes(m));
     if(c.action==='add_member'){c.who.filter(n=>n&&n.length<=20&&!members.includes(n)).forEach(n=>{items.push({type:'addMember',name:n});members.push(n)})}
     else if(c.action==='remove_member'){c.who.forEach(n=>{if(members.includes(n)){items.push({type:'removeMember',name:n});members=members.filter(x=>x!==n)}else items.push({type:'none',said:n})})}
+    else if(c.action==='rename_member'){
+      const from=c.who.find(n=>members.includes(n)), to=(c.who.find(n=>n!==from)||'').trim();
+      if(!from)lack.add('誰の名前を変えるか');else if(!to||to.length>20)lack.add('新しい名前');
+      else if(members.includes(to)||to==='みんな')items.push({type:'info',text:'「'+to+'」はもう使われているので変えられません'});
+      else{items.push({type:'renameMember',name:from,to});members=members.map(x=>x===from?to:x)}
+    }
     else if(c.action==='add'){
       if(!who.length)lack.add('誰の予定か');if(c.s==null)lack.add('時刻');
       who.forEach(w=>items.push({type:'add',ev:{id:'',who:w,day:c.day,s:c.s,e:c.e,text:c.text||'予定あり'}}));
@@ -409,7 +417,7 @@ function voice(draft,ask,done,prior){
   if(prior)d.appendChild(el('p',null,'聞き取った内容：「'+prior+'」'));
   const state=el('p');d.appendChild(state);
   const heard=el('p');heard.style.fontSize='18px';d.appendChild(heard);
-  if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
+  if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して','名前：Aさんの名前をCに変えて'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   let rec=null;
   const stop=()=>{clearTimeout(timer);if(rec){const r=rec;rec=null;r.abort()}};
@@ -552,7 +560,7 @@ function places(main){
     if(x.address){const a=el('a',null,'Googleマップで開く');a.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(x.address);a.target='_blank';a.rel='noopener';c.appendChild(a)}
     p.appendChild(c)});
   p.appendChild(el('b',null,'メンバー'));
-  data.members.forEach(m=>{const c=el('div','card',m+'　');button(c,'削除','sub',()=>{if(confirm(m+'さんを一覧から削除しますか？')){if(!online)data.members=data.members.filter(x=>x!==m);call('removeMember',m)}});p.appendChild(c)});
+  data.members.forEach(m=>{const c=el('div','card',m+'　');button(c,'名前変更','sub',()=>{const v=(prompt(m+'さんの新しい名前',m)||'').trim();if(!v||v===m)return;if(v==='みんな'||data.members.includes(v)){alert('その名前は使えません');return}if(!online){data.members=data.members.map(x=>x===m?v:x);data.events.forEach(e=>{if(e.who===m)e.who=v});render()}call('renameMember',m,v)});button(c,'削除','sub',()=>{if(confirm(m+'さんを一覧から削除しますか？')){if(!online)data.members=data.members.filter(x=>x!==m);call('removeMember',m)}});p.appendChild(c)});
   const n=field(p,'新しい人の名前',el('input'));n.maxLength=20;
   button(p,'人を追加','',()=>{const v=n.value.trim();if(!v)return;if(!online)data.members.push(v);call('addMember',v)});
   main.appendChild(p);
