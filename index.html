@@ -242,6 +242,76 @@ function findTargets(r, events){
   });
 }
 function timeOptions(max,value,min=0){const a=[];for(let m=min;m<=max;m+=30)a.push(m);if(!a.includes(value))a.push(value);return a.sort((x,y)=>x-y).map(m=>[m,hm(m)])}
+// 一度に話した複数のお願いを、1つずつに分ける
+function splitCommands(input){
+  return input.normalize('NFKC')
+    .replace(/(追加|登録|入力|削除|消去|キャンセル|消して|入れて|取り消して)(して)?(おいて)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?(?!で)/g,'$&|')
+    .replace(/(そのあと|その後|それから|それと|そして|ついでに|次に|また(?!ね)|あと(?![でにの]))/g,'|')
+    .split(/[|。!?]/).map(x=>x.replace(/^[、,\s]+|[、,\s]+$/g,'')).filter(x=>x.length>1&&!/^(お願いします|ください|よろしく)$/.test(x));
+}
+// 複数のお願いを順に読み取り、足りないものは聞き直してから、まとめて確認する
+function runAll(parts,said){
+  const items=[];let members=[...data.members],lastDay=day;
+  const step=i=>{
+    if(i>=parts.length){confirmAll(items,said);return}
+    const text=parts[i], mr=parseMember(text,members);
+    if(mr){
+      mr.remove.forEach(n=>{items.push({type:'removeMember',name:n});members=members.filter(x=>x!==n)});
+      mr.add.forEach(n=>{items.push({type:'addMember',name:n});members.push(n)});
+      step(i+1);return;
+    }
+    const n=nowInfo(), r=parseSpeech(text,members,lastDay,n.day);
+    r.said=text;lastDay=r.day;
+    const done=x=>{
+      lastDay=x.day;
+      if(x.op==='delete'){
+        const found=(x.who.length||x.s!=null||x.text)?findTargets(x,data.events):[];
+        if(found.length)found.forEach(v=>items.push({type:'delete',ev:v}));else items.push({type:'none',said:text});
+      }else if(x.op==='open')items.push({type:'open',r:x});
+      else x.who.forEach(w=>items.push({type:'add',ev:{id:'',who:w,day:x.day,s:x.s,e:x.e,text:x.text||'予定あり'}}));
+      step(i+1);
+    };
+    if(r.op==='add'&&(r.s==null||!r.who.length))voice(r,'「'+text+'」の'+[r.s==null?'時刻':'',r.who.length?'':'誰の予定か'].filter(Boolean).join('と')+'が分かりませんでした。教えてください',done);
+    else done(r);
+  };
+  step(0);
+}
+function confirmAll(items,said){
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'まとめて登録しますか？'));
+  d.appendChild(el('p',null,'「'+said+'」'));
+  const rows=items.map(it=>{
+    if(it.type==='none'){d.appendChild(el('p',null,'× 当てはまる予定がありません：'+it.said));return null}
+    const w=el('label'),c=el('input');c.type='checkbox';c.checked=true;c.style.width='auto';w.appendChild(c);
+    let name=null;
+    if(it.type==='add')w.append(' 追加：'+label(it.ev));
+    else if(it.type==='delete')w.append(' 削除：'+label(it.ev));
+    else if(it.type==='open')w.append(' 家を空きにする：'+it.r.day+'日'+(it.r.s==null?'（終日）':' '+hm(it.r.s)+'から'));
+    else if(it.type==='removeMember')w.append(' 人を一覧から削除：'+it.name);
+    else{w.append(' 人を追加（名前が違えば直せます）');name=el('input');name.value=it.name;name.maxLength=20}
+    d.appendChild(w);if(name)d.appendChild(name);
+    return {it,c,name};
+  }).filter(Boolean);
+  if(rows.length)button(d,'まとめて登録','',()=>{
+    const on=rows.filter(x=>x.c.checked), removeIds=[], adds=[], renamed={};
+    on.forEach(x=>{if(x.name)renamed[x.it.name]=x.name.value.trim()});
+    on.forEach(({it})=>{
+      if(it.type==='delete')removeIds.push(it.ev.id);
+      else if(it.type==='add')adds.push({...it.ev,who:renamed[it.ev.who]||it.ev.who});
+      else if(it.type==='open'){
+        const r=it.r, s=r.s==null?0:r.s, e=r.s==null||r.oneTime?1440:r.e;
+        data.events.filter(v=>v.who===HOUSE&&v.day===r.day&&v.s<e&&s<v.e).forEach(v=>{
+          removeIds.push(v.id);if(v.s<s)adds.push({...v,id:'',e:s});if(v.e>e)adds.push({...v,id:'',s:e});
+        });
+      }
+    });
+    d.close();
+    on.forEach(x=>{if(x.it.type==='removeMember')call('removeMember',x.it.name);else if(x.name&&x.name.value.trim())call('addMember',x.name.value.trim())});
+    if(adds.length)day=adds[0].day;
+    if(removeIds.length||adds.length)call('applyChanges',removeIds,adds);
+  });
+  button(d,'話し直す','sub',()=>{d.close();voice()});
+  button(d,'閉じる','sub',()=>d.close());
+}
 // 聞き直しのときは、分かっている部分を残して足りない部分だけ埋める
 function mergeDraft(a,b){
   const r={...a};
@@ -258,7 +328,7 @@ function known(r){
   if(r.text)a.push(r.text);
   return a.join('、');
 }
-function voice(draft,ask){
+function voice(draft,ask,done){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,ask||'話して予定を入れる'));
   if(draft)d.appendChild(el('p',null,'分かっていること：'+known(draft)));
   const state=el('p');d.appendChild(state);
@@ -266,10 +336,13 @@ function voice(draft,ask){
   if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   let rec=null;
-  const stop=()=>{if(rec){const r=rec;rec=null;r.abort()}};
+  const stop=()=>{clearTimeout(timer);if(rec){const r=rec;rec=null;r.abort()}};
   const handle=text=>{
     stop();
-    if(!draft){const mr=parseMember(text,data.members);if(mr){confirmMember(mr,text);return}}
+    if(!draft){
+      const mr=parseMember(text,data.members);if(mr){confirmMember(mr,text);return}
+      const parts=splitCommands(text);if(parts.length>1){runAll(parts,text);return}
+    }
     const n=nowInfo();let r=parseSpeech(text,data.members,draft?draft.day:day,n.day);
     if(draft)r=mergeDraft(draft,r);
     r.said=draft?draft.said+'／'+text:text;
@@ -279,30 +352,41 @@ function voice(draft,ask){
     }
     if(r.op==='open'){openHouse(r,r.said);return}
     const lack=[];if(r.s==null)lack.push('時刻');if(!r.who.length)lack.push('誰の予定か');
-    if(lack.length){voice(r,lack.join('と')+'が分かりませんでした。もう一度教えてください');return}
-    check(r,r.said);
+    if(lack.length){voice(r,lack.join('と')+'が分かりませんでした。もう一度教えてください',done);return}
+    if(done)done(r);else check(r,r.said);
   };
+  const QUIET=4000;
+  let timer=null, finishing=false;
+  const finish=()=>{finishing=true;clearTimeout(timer);if(rec)rec.stop()};
   const listen=auto=>{
     if(!SR){state.textContent='この端末では録音できません。「文字で書く」を押してください。';talk.hidden=true;return}
-    let said='',failed=false;heard.textContent='';
-    const mine=rec=new SR();mine.lang='ja-JP';mine.interimResults=true;mine.continuous=false;
+    let said='';heard.textContent='';finishing=false;
     const idle=()=>{state.textContent='「🎤 話す」を押して話してください。';talk.textContent='🎤 話す'};
-    mine.onstart=()=>{state.textContent='🔴 聞いています。話してください。';talk.textContent='話し終わる'};
-    mine.onresult=e=>{said=[...e.results].map(x=>x[0].transcript).join('');heard.textContent=said};
-    mine.onerror=e=>{
-      failed=true;talk.textContent='🎤 話す';
-      if(e.error==='no-speech')state.textContent='声が聞き取れませんでした。もう一度「🎤 話す」を押してください。';
-      else if(auto)idle();
-      else state.textContent='録音できませんでした（'+e.error+'）。「文字で書く」も使えます。';
+    const wait=ms=>{clearTimeout(timer);timer=setTimeout(finish,ms)};
+    const end=()=>{clearTimeout(timer);rec=null;if(!d.open||!state.isConnected)return;if(said.trim())handle(said);else idle()};
+    const run=(base,first)=>{
+      const mine=rec=new SR();mine.lang='ja-JP';mine.interimResults=true;mine.continuous=true;
+      let error='';
+      mine.onstart=()=>{state.textContent='🔴 聞いています。少し間が空いても大丈夫です。';talk.textContent='話し終わる'};
+      mine.onresult=e=>{said=base+[...e.results].map(x=>x[0].transcript).join('');heard.textContent=said;wait(QUIET)};
+      mine.onerror=e=>{error=e.error};
+      mine.onend=()=>{
+        if(rec!==mine)return;
+        if(!d.open||!state.isConnected){rec=null;return}
+        // 端末が先に切った場合は、続きから聞き直す
+        if(!finishing&&!error&&said.trim()&&said!==base){run(said,false);return}
+        if(said.trim()){end();return}
+        clearTimeout(timer);rec=null;
+        if(error==='no-speech')state.textContent='声が聞き取れませんでした。もう一度「🎤 話す」を押してください。';
+        else if(!error||auto)idle();
+        else state.textContent='録音できませんでした（'+error+'）。「文字で書く」も使えます。';
+        talk.textContent='🎤 話す';
+      };
+      try{mine.start()}catch(e){if(first){rec=null;idle()}else end()}
     };
-    mine.onend=()=>{
-      if(rec!==mine)return;rec=null;
-      if(!d.open||!state.isConnected)return;
-      if(!failed){if(said.trim())handle(said);else idle()}
-    };
-    try{mine.start()}catch(e){rec=null;idle()}
+    run('',true);wait(10000);
   };
-  const talk=button(d,'🎤 話す','',()=>{if(rec)rec.stop();else listen(false)});
+  const talk=button(d,'🎤 話す','',()=>{if(rec)finish();else listen(false)});
   const write=button(d,'文字で書く','sub',()=>{
     stop();write.hidden=true;talk.textContent='🎤 話す';state.textContent='書いて「決定」を押してください。';
     const box=el('textarea');box.rows=3;box.value=heard.textContent;d.appendChild(box);
