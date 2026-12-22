@@ -120,7 +120,7 @@ function calendar(main){
       const b=el('div','ev');b.style.background=color(v.who);
       b.style.top=v.s*PX/60+'px';b.style.height=Math.max(22,(v.e-v.s)*PX/60)+'px';
       b.style.left=v.lane*100/v.n+'%';b.style.width=100/v.n+'%';
-      b.appendChild(el('b',null,v.text));b.appendChild(el('div','t',hm(v.s)+'〜'));b.appendChild(el('div','t',hm(v.e)));
+      b.appendChild(el('b',null,v.text));
       b.onclick=()=>edit(v.src[0]);c.appendChild(b);
     });
   });
