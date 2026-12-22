@@ -201,14 +201,16 @@ function parseSpeech(input, members, defDay, today){
 function parseMember(input, members){
   const t=input.normalize('NFKC').replace(/[\s、,]/g,'');
   if(/予定|スケジュール|\d時|\d日|今日|明日/.test(t))return null;
-  const parts=t.replace(/(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(して|する)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?/g,'$&|')
+  // 「名前の」「メンバーから」「という人」などの前置き・後置きは読み飛ばす
+  const clean=x=>x.replace(/^(新しく|新しい)?(メンバー|名前|人)(の一覧)?(の|は|:|に|から|で|として)/,'').replace(/(という|って)(名前の?)?(人|メンバー|方)?$/,'').replace(/の(名前|名)$/,'').replace(/(さん|くん|君|ちゃん)$/,'');
+  const parts=t.replace(/(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(して|する)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?(?!で)/g,'$&|')
     .split(/[|。.!]/).filter(p=>p&&!/^(ね|よ|です)$/.test(p));
   const r={remove:[],add:[]};
   for(const p of parts){
-    const m=p.replace(/^(そして|それから|あと|次に)/,'').match(/^(?:メンバー(?:に|から|の|で)?)?(.+?)(?:を|も)(?:メンバー(?:に|から)?)?(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(?:して|する)?(?:ください|下さい|ほしい|欲しい|お願いします|お願い)?$/);
+    const m=p.replace(/^(そして|それから|あと|次に|追加で)/,'').match(/^(?:メンバー(?:に|から|の|で)?)?(.+?)(?:を|も)(?:メンバー(?:に|から)?)?(削除|消して|消す|消去|外して|外す|はずして|抜いて|追加|入れて|増やして|登録)(?:して|する)?(?:ください|下さい|ほしい|欲しい|お願いします|お願い)?$/);
     if(!m)return null;
     const add=/追加|入れて|増やして|登録/.test(m[2]);
-    const names=m[1].split('と').map(x=>{x=x.replace(/^人[:は]/,'').replace(/(さん|くん|君|ちゃん)$/,'');return x[0]==='人'&&members.includes(x.slice(1))?x.slice(1):x}).filter(Boolean);
+    const names=clean(m[1]).split('と').map(x=>{x=clean(x);return x[0]==='人'&&members.includes(x.slice(1))?x.slice(1):x}).filter(Boolean);
     if(!names.length||names.some(x=>x.length>10||/[のにでがは]|家|みんな|全員/.test(x)&&!members.includes(x)))return null;
     if(!add&&!names.every(x=>members.includes(x)))return null;
     r[add?'add':'remove'].push(...names);
