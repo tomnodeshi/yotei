@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>12/27-28 みんなの予定</title>
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>みんなの予定</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#3c4043;background:#fff;padding-bottom:70px}
 header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:5;padding:8px 12px}
-.days{display:flex;gap:18px}.days button{border:0;background:none;text-align:center;font-size:12px;color:#70757a}
+.days{display:flex;gap:18px;overflow-x:auto}.days button{flex:none}.days .addday b{color:#1a73e8}.days button{border:0;background:none;text-align:center;font-size:12px;color:#70757a}
 .days b{display:block;font-size:24px;font-weight:400;width:42px;line-height:42px;border-radius:50%;color:#3c4043}
 .days .on b{background:#1a73e8;color:#fff}
 #now{font-size:13px;margin-top:4px}
@@ -34,7 +34,7 @@ input,select{width:100%;font-size:16px;padding:8px;margin-top:2px;border:1px sol
 .btn{border:0;border-radius:20px;padding:10px 18px;font-size:15px;background:#1a73e8;color:#fff;margin-top:12px}
 .sub{background:#eee;color:#333}.red{background:#d93025}
 </style></head><body>
-<header><div class="days"><button id="d27">日<b>27</b></button><button id="d28">月<b>28</b></button></div><div id="now">読み込み中…</div><div id="names"></div></header>
+<header><div class="days" id="days"></div><div id="now">読み込み中…</div><div id="names"></div></header>
 <main id="main"></main>
 <button id="mic" aria-label="話して入力">🎤</button>
 <button id="plus" aria-label="予定を追加">＋</button>
@@ -47,11 +47,20 @@ const ALL='みんな', PX=48, COLORS=['#039be5','#d50000','#0b8043','#8e24aa','#
 let data=null, day=27, view='cal', busy=false;
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+// 日付は 2026/11/30 から数えた日数で持つ（12/27 は 27、1/1 は 32）
+const BASE=Date.UTC(2026,10,30), WD='日月火水木金土';
+const dateOf=d=>new Date(BASE+d*864e5);
+const md=d=>(dateOf(d).getUTCMonth()+1)+'/'+dateOf(d).getUTCDate();
+const wd=d=>WD[dateOf(d).getUTCDay()];
+const dl=d=>md(d)+'（'+wd(d)+'）';
+const dayNum=(y,m,d)=>Math.round((Date.UTC(y,m-1,d)-BASE)/864e5);
+const dayList=()=>data&&data.days&&data.days.length?data.days:[27,28];
+const dayOptions=cur=>[...new Set([...dayList(),cur])].sort((a,b)=>a-b).map(d=>[d,dl(d)]);
 const hm=m=>m>1440?'翌'+hm(m-1440):Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
 // 終了が開始より前のとき：午後の意味ならその日、そうでなければ翌日
 const endAfter=(s,e)=>e>s?e:(e+720>s&&e+720<=1440?e+720:(e>=720&&e<1440?e-720:e%1440)+1440);
-// 日付をまたぐ予定は27日分と28日分に分ける（28日は24時まで）
-const splitDays=list=>list.flatMap(v=>v.e<=1440?[v]:v.day===27?[{...v,e:1440},{...v,id:'',day:28,s:0,e:v.e-1440}]:[{...v,e:1440}]);
+// 日付をまたぐ予定は2日分に分ける（次の日が予定表になければ24時まで）
+const splitDays=list=>list.flatMap(v=>v.e<=1440?[v]:dayList().includes(v.day+1)?[{...v,e:1440},{...v,id:'',day:v.day+1,s:0,e:v.e-1440}]:[{...v,e:1440}]);
 const newId=()=>'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const color=w=>w===ALL?'#5f6368':COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const API='https://script.google.com/macros/s/AKfycbzCfzY_1zJ3WxZJyOf3RNMrga7aS2GeyjqN-G3LHxKlGCGFyAoGW8NGniHBzu2Pm4cg1Q/exec';
@@ -82,6 +91,8 @@ function inverse(fn,args){
   if(fn==='saveEvents'){const ids=args[0].map(v=>v.id), old=byId(ids);return ['applyChanges',[ids.filter(i=>!old.some(v=>v.id===i)),old]]}
   if(fn==='applyChanges')return ['applyChanges',[args[1].map(v=>v.id),byId(args[0])]];
   if(fn==='deleteEvent')return ['applyChanges',[[],byId([args[0]])]];
+  if(fn==='addDay')return dayList().includes(args[0])?null:['removeDay',[args[0]]];
+  if(fn==='removeDay')return ['addDay',[args[0]]];
   if(fn==='addMember')return data.members.includes(args[0])?null:['removeMember',[args[0]]];
   if(fn==='removeMember')return ['addMember',[args[0]]];
   if(fn==='renameMember')return ['renameMember',[args[1],args[0]]];
@@ -100,6 +111,8 @@ function call(fn,...args){
   // 一度の確認でまとめて行った操作は、まとめて元に戻す
   if(!batch){batch=[];setTimeout(()=>batch=null,0)}
   const ops=batch;
+  // 続けて予定を入れられるよう、足した日はすぐ反映する
+  if(fn==='addDay')data.days=[...new Set([...dayList(),args[0]])].sort((a,b)=>a-b);
   send(fn,args,()=>{if(back){ops.push(back);showUndo(ops)}});
 }
 // 同じ人の同じ内容が続くときは1つにまとめる
@@ -123,11 +136,13 @@ function lanes(list){
   close();return list;
 }
 function nowInfo(){
-  const t=new Date(Date.now()+9*3600e3), md=(t.getUTCMonth()+1)+'/'+t.getUTCDate();
-  return {day:md==='12/27'?27:md==='12/28'?28:0, min:t.getUTCHours()*60+t.getUTCMinutes()};
+  const t=new Date(Date.now()+9*3600e3), today=Math.floor((t.getTime()-BASE)/864e5);
+  return {day:dayList().includes(today)?today:0, min:t.getUTCHours()*60+t.getUTCMinutes()};
 }
 function header(){
-  $('#d27').className=day===27?'on':'';$('#d28').className=day===28?'on':'';
+  const box=$('#days'), months=new Set(dayList().map(d=>dateOf(d).getUTCMonth()));box.textContent='';
+  dayList().forEach(d=>{const x=el('button',d===day?'on':'',(months.size>1?(dateOf(d).getUTCMonth()+1)+'月 ':'')+wd(d));x.type='button';x.appendChild(el('b',null,String(dateOf(d).getUTCDate())));x.onclick=()=>{day=d;view='cal';render()};box.appendChild(x)});
+  const add=el('button','addday','日付');add.type='button';add.appendChild(el('b',null,'＋'));add.onclick=dayDialog;box.appendChild(add);
   const n=nowInfo();
   if(!n.day){$('#now').textContent='当日になると「今の状況」がここに出ます';return}
   const active=data.events.filter(v=>v.day===n.day&&v.s<=n.min&&n.min<v.e);
@@ -168,7 +183,7 @@ const names=()=>data.members.map(m=>[m,m]);
 function edit(v){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,v?'予定を直す':'予定を追加'));
   const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],v&&v.who));
-  const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],v?v.day:day));
+  const dd=field(d,'日にち',select(dayOptions(v?v.day:day),v?v.day:day));
   const s=field(d,'開始',select(timeOptions(1430,v?v.s:1080),v?v.s:1080));
   const e=field(d,'終了',select(timeOptions(2160,v?v.e:1140,10),v?v.e:1140));
   const tx=field(d,'内容（例：バイト、帰宅）',el('input'));tx.value=v?v.text:'';tx.maxLength=60;
@@ -193,11 +208,31 @@ function pickName(t,members){
   n=n.replace(/^(の|は|を|に)/,'').trim();
   return n.length<=20?n:'';
 }
+// 「29日」「1月3日」を日数にする。月がなければ予定表にある同じ日、なければ表示中の月
+function findDay(month,date,cur){
+  if(month)return dayNum(+month===12?2026:2027,+month,date);
+  const hit=dayList().find(d=>dateOf(d).getUTCDate()===date);
+  return hit!=null?hit:dayNum(dateOf(cur).getUTCFullYear(),dateOf(cur).getUTCMonth()+1,date);
+}
+// 日付を足す・外すダイアログ
+function dayDialog(){
+  if(!data)return;
+  const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'日付の追加・削除'));
+  const input=field(d,'追加する日',el('input'));input.type='date';
+  button(d,'追加','',()=>{
+    if(!input.value)return;const [y,m,x]=input.value.split('-').map(Number), n=dayNum(y,m,x);
+    if(n<-400||n>800){alert('その日付は追加できません');return}
+    d.close();day=n;view='cal';if(!dayList().includes(n))call('addDay',n);else render();
+  });
+  dayList().forEach(n=>{const c=el('div','card',dl(n)+'　');if(dayList().length>1)button(c,'削除','sub',()=>{if(confirm(dl(n)+'を予定表から外しますか？\n予定は消えず、同じ日を追加すると戻ります。')){d.close();call('removeDay',n)}});d.appendChild(c)});
+  button(d,'閉じる','sub',()=>d.close());
+  d.showModal();
+}
 function parseSpeech(input, members, defDay, today){
   let t=input.normalize('NFKC').replace(/正午/g,'12時').replace(/[。、,.]/g,' ');
   let day=defDay, saidDay=false, op='add';
-  t=t.replace(/(?:12月|12\/)?(27|28)日(?:\([日月]\)|日曜日?|月曜日?)?の?/,(_,d)=>{day=+d;saidDay=true;return ' '});
-  t=t.replace(/(今日|明日)の?/,(_,w)=>{const d=today+(w==='明日'?1:0);if(d===27||d===28){day=d;saidDay=true}return ' '});
+  t=t.replace(/(?:(\d{1,2})(?:月|\/))?(\d{1,2})日(?!間)(?:\([日月火水木金土]\)|[日月火水木金土]曜日?)?の?/,(_,mo,d)=>{day=findDay(mo,+d,defDay);saidDay=true;return ' '});
+  t=t.replace(/(今日|明日)の?/,(_,w)=>{const d=today+(w==='明日'?1:0);if(dayList().includes(d)){day=d;saidDay=true}return ' '});
   // 「〇〇のみにして」＝重なっている予定を消して、〇〇だけにする
   const onlyRe=/(のみ|だけ)(の予定)?に(して|する|変更して|変更|変えて|直して|修正して)(おいて)?(ください|下さい|ほしい|欲しい|お願いします|お願い)?/;
   const onlyOne=/(1|一|ひと)つ(だけ|のみ)?に(して|まとめて?)|にまとめて/;
@@ -347,6 +382,7 @@ function confirmAll(items,said){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,'まとめて登録しますか？'));
   d.appendChild(el('p',null,'「'+said+'」'));
   const rows=items.map(it=>{
+    if(it.type==='addDay'||it.type==='removeDay'){const w=el('label'),c=el('input');c.type='checkbox';c.checked=true;c.style.width='auto';w.appendChild(c);w.append(it.type==='addDay'?' 日付を追加：'+dl(it.day):' 日付を外す（予定は残ります）：'+dl(it.day));d.appendChild(w);return {it,c,name:null}}
     if(it.type==='info'){d.appendChild(el('p',null,'× '+it.text));return null}
     if(it.type==='none'){d.appendChild(el('p',null,'× 当てはまる予定がありません：'+it.said));return null}
     const w=el('label'),c=el('input');c.type='checkbox';c.checked=true;c.style.width='auto';w.appendChild(c);
@@ -354,7 +390,7 @@ function confirmAll(items,said){
     if(it.type==='message')w.append(' 連絡に追加：'+it.who+'「'+it.text+'」');
     else if(it.type==='add')w.append(' 追加：'+label(it.ev));
     else if(it.type==='delete')w.append(' 削除：'+label(it.ev));
-    else if(it.type==='open')w.append(' 家を空きにする：'+it.r.day+'日'+(it.r.s==null?'（終日）':' '+hm(it.r.s)+'から'));
+    else if(it.type==='open')w.append(' 家を空きにする：'+md(it.r.day)+(it.r.s==null?'（終日）':' '+hm(it.r.s)+'から'));
     else if(it.type==='removeMember')w.append(' 人を一覧から削除：'+it.name);
     else if(it.type==='renameMember'){w.append(' 名前を変更：'+it.name+' → 新しい名前（違えば直せます）');name=el('input');name.value=it.to;name.maxLength=20}
     else{w.append(' 人を追加（名前が違えば直せます）');name=el('input');name.value=it.name;name.maxLength=20}
@@ -375,12 +411,14 @@ function confirmAll(items,said){
       }
     });
     d.close();
+    on.filter(x=>x.it.type==='addDay').forEach(x=>{day=x.it.day;call('addDay',x.it.day)});
     const msgs=on.filter(x=>x.it.type==='message');
     if(msgs.length&&msgs.length===on.length)view='msg';
     msgs.forEach(({it})=>call('addMessage',it.who,it.text));
     on.forEach(x=>{if(x.it.type==='removeMember')call('removeMember',x.it.name);else if(x.it.type==='renameMember'){if(x.name.value.trim())call('renameMember',x.it.name,x.name.value.trim())}else if(x.name&&x.name.value.trim())call('addMember',x.name.value.trim())});
     if(adds.length)day=adds[0].day;
     if(removeIds.length||adds.length)call('applyChanges',removeIds,adds);
+    on.filter(x=>x.it.type==='removeDay').forEach(x=>call('removeDay',x.it.day));
   });
   button(d,'話し直す','sub',()=>{d.close();voice()});
   button(d,'閉じる','sub',()=>d.close());
@@ -395,7 +433,7 @@ function mergeDraft(a,b){
   return r;
 }
 function known(r){
-  const a=[r.day+'日'];
+  const a=[md(r.day)];
   if(r.s!=null)a.push(hm(r.s)+'〜'+hm(r.e));
   if(r.who.length)a.push(r.who.join('・'));
   if(r.text)a.push(r.text);
@@ -404,15 +442,27 @@ function known(r){
 // AIの読み取り結果を、確認画面に並べる
 function applyAI(commands,said){
   const toMin=v=>{const m=/^(\d{1,2}):(\d{2})$/.exec(v||'');return m?Math.min(1440,+m[1]*60+ +m[2]):null};
-  const items=[], lack=new Set();let members=[...data.members];
+  const items=[], lack=new Set(), days=[...dayList()];let members=[...data.members];
   const list=commands.map(c=>{
     const s0=toMin(c.start), s=s0==null?null:Math.min(1430,s0);let e=toMin(c.end);
-    if(e!=null&&s!=null){e=endAfter(s,e);if(c.day===28||(c.day!==27&&day===28))e=Math.min(1440,e)}
-    const saidDay=c.day===27||c.day===28;
+    if(e!=null&&s!=null)e=endAfter(s,e);
+    const saidDay=Number.isInteger(c.day);
     return {...c,day:saidDay?c.day:day,saidDay,s,e:s==null?null:(e==null?Math.min(1440,s+60):e),oneTime:e==null,text:(c.title||'').trim(),said};
   });
   list.forEach(c=>{
     let who=c.who.filter(w=>members.includes(w)||w==='みんな');
+    if(c.action==='add_day'){
+      if(!c.saidDay)lack.add('追加する日付');else if(days.includes(c.day))items.push({type:'info',text:dl(c.day)+'はもうあります'});else{days.push(c.day);items.push({type:'addDay',day:c.day})}
+      return;
+    }
+    if(c.action==='remove_day'){
+      if(!c.saidDay)lack.add('外す日付');else if(!days.includes(c.day)||days.length<2)items.push({type:'info',text:dl(c.day)+'は外せません'});else{days.splice(days.indexOf(c.day),1);items.push({type:'removeDay',day:c.day})}
+      return;
+    }
+    // 予定表にない日を言われたら、日付も一緒に足す
+    if((c.action==='add'||c.action==='house_ng')&&!days.includes(c.day)){days.push(c.day);items.push({type:'addDay',day:c.day})}
+    // 日付をまたぐ予定は、次の日も足す（チェックを外すと24時まで）
+    if(c.action==='add'&&c.e!=null&&c.e>1440&&!days.includes(c.day+1)){days.push(c.day+1);items.push({type:'addDay',day:c.day+1})}
     // AIが名前を落としたときは、話した文に出てくる名前を使う
     if(!who.length&&list.length===1&&(c.action==='add'||c.action==='only'))who=members.filter(m=>said.split(HOUSE).join('').includes(m));
     if(c.action==='add_member'){c.who.filter(n=>n&&n.length<=20&&!members.includes(n)).forEach(n=>{items.push({type:'addMember',name:n});members.push(n)})}
@@ -431,7 +481,7 @@ function applyAI(commands,said){
       items.push(...onlyItems({...c,who},data.events));
     }else if(c.action==='delete'){
       const found=(who.length||c.s!=null||c.text)?findTargets({...c,who},data.events):[];
-      if(found.length)found.forEach(v=>items.push({type:'delete',ev:v}));else items.push({type:'none',said:[c.day+'日',who.join('・'),c.text].filter(Boolean).join(' ')});
+      if(found.length)found.forEach(v=>items.push({type:'delete',ev:v}));else items.push({type:'none',said:[md(c.day),who.join('・'),c.text].filter(Boolean).join(' ')});
     }else if(c.action==='message'){
       if(!who.length)lack.add('誰からの連絡か');if(!c.text)lack.add('連絡の内容');
       else who.forEach(w=>items.push({type:'message',who:w,text:c.text}));
@@ -450,7 +500,7 @@ function voice(draft,ask,done,prior){
   if(prior)d.appendChild(el('p',null,'聞き取った内容：「'+prior+'」'));
   const state=el('p');d.appendChild(state);
   const heard=el('p');heard.style.fontSize='18px';d.appendChild(heard);
-  if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して','名前：Aさんの名前をCに変えて'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
+  if(!draft)['追加：27日の18時から20時までAさんがお店に行く','削除：27日のAさんのお店の予定を削除して','家：27日の16時半から21時まで家は使えない','人：Aさんを追加して／Bさんを消して','名前：Aさんの名前をCに変えて','日付：29日を追加して／29日を外して'].forEach(x=>{const p=el('div');p.appendChild(el('small',null,x));d.appendChild(p)});
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   let rec=null;
   const stop=()=>{clearTimeout(timer);if(rec){const r=rec;rec=null;r.abort()}};
@@ -536,7 +586,7 @@ function check(r,said){
   d.appendChild(el('p',null,'「'+said+'」'));
   const l=el('label',null,'誰の予定？');d.appendChild(l);
   const boxes=[...data.members,ALL,HOUSE].map(m=>{const w=el('label',null,' '+m),c=el('input');c.type='checkbox';c.value=m;c.checked=r.who.includes(m);c.style.width='auto';w.prepend(c);d.appendChild(w);return c});
-  const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],r.day));
+  const dd=field(d,'日にち',select(dayOptions(r.day),r.day));
   const s=field(d,'開始',select(timeOptions(1410,r.s),r.s));
   const e=field(d,'終了',select(timeOptions(2160,r.e,30),r.e));
   const tx=field(d,'内容',el('input'));tx.value=r.text;tx.maxLength=60;
@@ -555,7 +605,7 @@ function apply(removeIds,adds){
   if(!online){data.events=data.events.filter(v=>!removeIds.includes(v.id));adds.forEach(v=>data.events.push({...v,id:String(Math.random())}))}
   call('applyChanges',removeIds,adds);
 }
-const label=v=>v.day+'日 '+hm(v.s)+'〜'+hm(v.e)+' '+v.who+' '+v.text;
+const label=v=>md(v.day)+' '+hm(v.s)+'〜'+hm(v.e)+' '+v.who+' '+v.text;
 function confirmRemove(r,said){
   const found=findTargets(r,data.events), d=$('#dlg');d.textContent='';
   d.appendChild(el('b',null,found.length?'この予定を削除しますか？':'当てはまる予定がありません'));
@@ -570,7 +620,7 @@ function openHouse(r,said){
   const hit=data.events.filter(v=>v.who===HOUSE&&v.day===r.day&&v.s<e&&s<v.e), rest=[];
   hit.forEach(v=>{if(v.s<s)rest.push({...v,id:'',e:s});if(v.e>e)rest.push({...v,id:'',s:e})});
   const d=$('#dlg');d.textContent='';
-  d.appendChild(el('b',null,hit.length?r.day+'日 '+hm(s)+'〜'+hm(e)+' の家を「空き」にしますか？':'その時間の家はすでに空きです'));
+  d.appendChild(el('b',null,hit.length?md(r.day)+' '+hm(s)+'〜'+hm(e)+' の家を「空き」にしますか？':'その時間の家はすでに空きです'));
   d.appendChild(el('p',null,'「'+said+'」'));
   if(hit.length)button(d,'空きにする','',()=>{day=r.day;d.close();apply(hit.map(v=>v.id),rest)});
   button(d,'話し直す','sub',()=>{d.close();voice()});
@@ -601,6 +651,7 @@ function places(main){
 }
 function render(){
   if(!data)return;
+  if(!dayList().includes(day))day=dayList()[0];
   header();
   const main=$('#main');main.textContent='';
   const nm=$('#names');nm.textContent='';nm.hidden=view!=='cal';
@@ -613,7 +664,6 @@ function render(){
 }
 addEventListener('scroll',()=>{const r=$('#names').firstChild;if(r)r.style.transform='translateX('+-scrollX+'px)'});
 function toMorning(){window.scrollTo(0,8*PX)}
-$('#d27').onclick=()=>{day=27;view='cal';render()};$('#d28').onclick=()=>{day=28;view='cal';render()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;render();if(view==='cal')toMorning();else window.scrollTo(0,0)});
 $('#undoBtn').onclick=()=>{const ops=(undoOps||[]).slice().reverse();showUndo(null);ops.forEach(o=>send(o[0],o[1]))};
 $('#undoX').onclick=()=>showUndo(null);
