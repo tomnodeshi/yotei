@@ -28,7 +28,7 @@ textarea{width:100%;font-size:16px;padding:8px;border:1px solid #ccc;border-radi
 .col{position:absolute;top:0;bottom:0;border-left:1px solid #70757a}
 #grid{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .ev.drag{opacity:.85;box-shadow:0 4px 12px #0006;z-index:4;overflow:visible}.ev .tm{display:inline-block;background:#202124;color:#fff;border-radius:4px;padding:0 4px;font-size:12px;white-space:nowrap}
-.ev.new{background:#1a73e8cc;left:0;width:100%}
+.ev.new{background:#1a73e8cc;left:0;width:100%}.col{cursor:crosshair}.ev.ghost{left:0;width:100%;opacity:.55;pointer-events:none;z-index:4}.ev.gone{opacity:.2}
 .ev .t{font-size:11px}.ev.dl{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0;z-index:1}.ev.dr{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0;z-index:1}
 #names{overflow:hidden;margin:6px -12px -8px}.row{display:flex;padding:4px 6px 4px 48px;font-size:13px;font-weight:700}.hs{width:34px;flex:none}.nm{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
 dialog{border:0;border-radius:16px;width:92%;max-width:400px;padding:16px;box-shadow:0 8px 30px #0005}
@@ -175,11 +175,15 @@ function longPress(node,begin){
     let timer=0, drag=null, last=y, scroller=0;
     const top0=scrollY, y0=y;
     const point=ev=>touch?ev.touches[0]||ev.changedTouches[0]:ev;
-    const update=()=>{if(drag)drag.move((last+scrollY-y0-top0)*60/PX)};
+    let lastX=x;
+    const update=()=>{if(drag)drag.move((last+scrollY-y0-top0)*60/PX,lastX)};
     const move=ev=>{
-      const p=point(ev);last=p.clientY;
+      const p=point(ev);last=p.clientY;lastX=p.clientX;
       if(drag){ev.preventDefault();update()}
-      else if(Math.hypot(p.clientX-x,p.clientY-y)>8)finish(false);
+      else if(Math.hypot(p.clientX-x,p.clientY-y)>(touch?8:4)){
+        // 指で大きく動かしたときは画面の移動。マウスはそのまま引き始める
+        if(touch)finish(false);else{ev.preventDefault();activate();update()}
+      }
     };
     const finish=save=>{
       clearTimeout(timer);clearInterval(scroller);
@@ -189,13 +193,15 @@ function longPress(node,begin){
       if(drag){const d=drag;drag=null;holding=false;noClick=Date.now()+600;d.end(save)}
     };
     const up=ev=>{if(drag&&ev.cancelable)ev.preventDefault();finish(true)}, cancel=()=>finish(false);
-    timer=setTimeout(()=>{
+    const activate=()=>{
+      clearTimeout(timer);
       if(!node.isConnected){finish(false);return}
-      holding=true;drag=begin(y0);if(navigator.vibrate)navigator.vibrate(20);
+      holding=true;drag=begin(x,y0);if(navigator.vibrate)navigator.vibrate(20);
       // 画面の上下の端まで引いたら自動で送る
       scroller=setInterval(()=>{const h=document.querySelector('header').getBoundingClientRect().bottom;const step=last<h+30?-12:last>innerHeight-90?12:0;if(step){scrollBy(0,step);update()}},30);
       update();
-    },HOLD);
+    };
+    timer=setTimeout(activate,HOLD);
     addEventListener(touch?'touchmove':'mousemove',move,{passive:false});
     addEventListener(touch?'touchend':'mouseup',up,{passive:false});
     if(touch)addEventListener('touchcancel',cancel);
@@ -219,20 +225,65 @@ function saveTimes(v,s,e){
   }
   render();
 }
-function dragEvent(b,v){
-  longPress(b,y=>{
-    const r=b.getBoundingClientRect(), edge=Math.min(18,r.height/3);
-    const mode=y-r.top<=edge?'top':r.bottom-y<=edge?'bottom':'move';
-    let s=v.s,e=v.e;
+// 押した場所：t=上の端 b=下の端 l=左の端 r=右の端（角は2つ）。どれでもなければ移動
+function zone(b,x,y){
+  const r=b.getBoundingClientRect(), ex=Math.min(16,r.width/3), ey=Math.min(16,r.height/3);
+  return {t:y-r.top<=ey, b:r.bottom-y<=ey, l:!b.classList.contains('dl')&&x-r.left<=ex, r:!b.classList.contains('dr')&&r.right-x<=ex};
+}
+const cursorOf=z=>(z.t&&z.l)||(z.b&&z.r)?'nwse-resize':(z.t&&z.r)||(z.b&&z.l)?'nesw-resize':z.t||z.b?'ns-resize':z.l||z.r?'ew-resize':'move';
+// 横に引いたとき、誰に同じ予定を足して、誰の予定を外すか
+function spread(v,i,j,side){
+  const same=k=>data.events.filter(x=>x.who===data.members[k]&&x.day===v.day&&x.text===v.src[0].text&&x.s<v.e&&v.s<x.e);
+  const add=[], remove=[];
+  if(v.who===ALL||j===i)return {add,remove};
+  const outward=side==='r'?j>i:j<i;
+  if(outward){for(let k=Math.min(i,j);k<=Math.max(i,j);k++)if(k!==i&&!same(k).length)add.push(k)}
+  else if(same(j).length){for(let k=Math.min(i,j);k<=Math.max(i,j);k++)if(k!==j&&same(k).length)remove.push(k)}
+  return {add,remove,same};
+}
+function dragEvent(b,v,i){
+  b.addEventListener('mousemove',ev=>{if(!holding)b.style.cursor=cursorOf(zone(b,ev.clientX,ev.clientY))});
+  longPress(b,(x,y)=>{
+    const z=zone(b,x,y), mode=z.t?'top':z.b?'bottom':(z.l||z.r)?'side':'move', side=z.l?'l':z.r?'r':'';
+    const cols=[...document.querySelectorAll('#area .col')];
+    const colAt=px=>{const r=$('#area').getBoundingClientRect();return clamp(Math.floor((px-r.left)/(r.width/cols.length)),0,cols.length-1)};
+    let s=v.s,e=v.e,plan={add:[],remove:[]},ghosts=[];
     const tag=el('span','tm');b.classList.add('drag');b.prepend(tag);
+    const clear=()=>{ghosts.forEach(g=>g.remove());ghosts=[];document.querySelectorAll('.ev.gone').forEach(n=>n.classList.remove('gone'))};
     return {
-      move(delta){[s,e]=dragTimes(mode,v.s,v.e,delta);b.style.top=s*PX/60+'px';b.style.height=(e-s)*PX/60+'px';tag.textContent=hm(s)+'〜'+hm(e)},
-      end(save){if(save&&(s!==v.s||e!==v.e))saveTimes(v,s,e);else render()}
+      move(delta,px){
+        if(mode!=='side')[s,e]=dragTimes(mode,v.s,v.e,delta);
+        b.style.top=s*PX/60+'px';b.style.height=(e-s)*PX/60+'px';
+        clear();plan=side?spread(v,i,colAt(px),side):{add:[],remove:[]};
+        plan.add.forEach(k=>{const g=el('div','ev ghost');g.style.background=b.style.background;g.style.top=b.style.top;g.style.height=b.style.height;cols[k].appendChild(g);ghosts.push(g)});
+        plan.remove.forEach(k=>cols[k].querySelectorAll('.ev').forEach(n=>{if(n.dataset.text===v.src[0].text)n.classList.add('gone')}));
+        const who=plan.add.length?'＋'+plan.add.map(k=>data.members[k]).join('・'):plan.remove.length?'−'+plan.remove.map(k=>data.members[k]).join('・'):'';
+        tag.textContent=hm(s)+'〜'+hm(e)+(who?' '+who:'');
+      },
+      end(save){
+        clear();
+        if(save&&(s!==v.s||e!==v.e||plan.add.length||plan.remove.length))saveDrag(v,s,e,plan);else render();
+      }
     };
   });
 }
+function saveDrag(v,s,e,plan){
+  const old=v.src[0], removeIds=[], adds=[];
+  const gone=plan.remove.flatMap(k=>plan.same(k));
+  gone.forEach(x=>removeIds.push(x.id));
+  const selfGone=v.src.some(x=>removeIds.includes(x.id));
+  if(!selfGone&&(s!==v.s||e!==v.e)){
+    v.src.forEach(x=>removeIds.push(x.id));
+    adds.push({id:newId(),who:old.who,day:old.day,s,e,text:old.text});
+  }
+  plan.add.forEach(k=>adds.push({id:newId(),who:data.members[k],day:old.day,s,e,text:old.text}));
+  if(!removeIds.length&&!adds.length){render();return}
+  call('applyChanges',removeIds,adds);
+  data.events=data.events.filter(x=>!removeIds.includes(x.id)).concat(adds);
+  render();
+}
 function dragNew(col,who){
-  longPress(col,y=>{
+  longPress(col,(x,y)=>{
     const from=clamp(Math.floor((y-col.getBoundingClientRect().top)*60/PX/SNAP)*SNAP,0,1440-SNAP), y0=y+scrollY;
     const b=el('div','ev new'), tag=el('span','tm');b.appendChild(tag);col.appendChild(b);
     let s=from,e=from+60>1440?1440:from+60;
@@ -286,7 +337,7 @@ function calendar(main){
       b.style.top=v.s*PX/60+'px';b.style.height=Math.max(22,(v.e-v.s)*PX/60)+'px';
       b.style.left=v.L?'-1px':v.lane*100/v.n+'%';b.style.width=v.L?'calc('+100/v.n+'% + 1px)':100/v.n+'%';
       if(v.label)b.appendChild(el('b',null,v.text));else b.setAttribute('aria-label',v.text);
-      b.onclick=()=>{if(Date.now()>noClick)edit(v.src[0])};dragEvent(b,v);c.appendChild(b);
+      b.onclick=()=>{if(Date.now()>noClick)edit(v.src[0])};b.dataset.text=v.text;dragEvent(b,v,i);c.appendChild(b);
     });
   });
   g.appendChild(area);
