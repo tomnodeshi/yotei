@@ -14,7 +14,7 @@ header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:
 .house{position:absolute;left:48px;width:30px;border-radius:6px;font-size:12px;writing-mode:vertical-rl;text-align:center;line-height:30px;overflow:hidden;background:#ceead6;color:#0d652d}
 .house.ng{background:#dadce0;color:#3c4043;cursor:pointer}
 #area{position:absolute;left:82px;right:6px;top:0;bottom:0}
-.ev{position:absolute;border-radius:8px;color:#fff;font-size:13px;padding:3px 6px;overflow:hidden;border:1px solid #fff;cursor:pointer;line-height:1.35}
+.ev{position:absolute;border-radius:8px;color:#202124;font-size:13px;padding:3px 6px;overflow:hidden;border:1px solid #fff;cursor:pointer;line-height:1.35}
 .line{position:absolute;left:44px;right:0;border-top:2px solid #ea4335;z-index:3;pointer-events:none}
 .line:before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:#ea4335}
 .page{padding:12px}.card{border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin-bottom:8px}
@@ -27,7 +27,7 @@ nav button{flex:1;border:0;background:none;padding:16px;font-size:15px;color:#70
 textarea{width:100%;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:8px}
 .col{position:absolute;top:0;bottom:0;border-left:1px solid #70757a}
 #grid{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.ev.drag{opacity:.85;box-shadow:0 4px 12px #0006;z-index:4;overflow:visible}.ev .tm{display:inline-block;background:#202124;color:#fff;border-radius:4px;padding:0 4px;font-size:12px;white-space:nowrap}
+.ev.drag{opacity:.85;box-shadow:0 4px 12px #0006;z-index:4;overflow:visible}.ev .tm{display:inline-block;background:#fff;color:#202124;border:1px solid #9aa0a6;border-radius:4px;padding:0 4px;font-size:12px;white-space:nowrap}
 .ev.new{background:#1a73e8cc;left:0;width:100%}.col{cursor:crosshair}.ev.ghost{left:0;width:100%;opacity:.55;pointer-events:none;z-index:4}.ev.gone{opacity:.2}
 .ev .t{font-size:11px}.ev.dl{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0;z-index:1}.ev.dr{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0;z-index:1}
 #names{overflow:hidden;margin:6px -12px -8px}.row{display:flex;padding:4px 6px 4px 48px;font-size:13px;font-weight:700}.hs{width:34px;flex:none}.nm{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
@@ -46,7 +46,7 @@ input,select{width:100%;font-size:16px;padding:8px;margin-top:2px;border:1px sol
 <dialog id="dlg"></dialog>
 <script>
 let HOUSE='家';
-const ALL='みんな', PX=48, COLORS=['#039be5','#d50000','#0b8043','#8e24aa','#e67c73','#f09300','#3f51b5','#616161'];
+const ALL='みんな', PX=48, COLORS=['#29b6f6','#ff6b6b','#4cd47a','#b58cff','#ffa53d','#ff7ac8','#2fd6c3','#ffd43b'];
 let data=null, day=27, view='cal', busy=false;
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -65,7 +65,7 @@ const endAfter=(s,e)=>e>s?e:(e+720>s&&e+720<=1440?e+720:(e>=720&&e<1440?e-720:e%
 // 日付をまたぐ予定は2日分に分ける（次の日が予定表になければ24時まで）
 const splitDays=list=>list.flatMap(v=>v.e<=1440?[v]:dayList().includes(v.day+1)?[{...v,e:1440},{...v,id:'',day:v.day+1,s:0,e:v.e-1440}]:[{...v,e:1440}]);
 const newId=()=>'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const color=w=>w===ALL?'#5f6368':COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
+const color=w=>w===ALL?'#9aa0a6':COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const API='https://script.google.com/macros/s/AKfycbzCfzY_1zJ3WxZJyOf3RNMrga7aS2GeyjqN-G3LHxKlGCGFyAoGW8NGniHBzu2Pm4cg1Q/exec';
 // 合言葉はリンクの #k= から読む（コードには書かない）
 function readKey(){
@@ -138,7 +138,22 @@ function lanes(list){
   });
   close();return list;
 }
-// 隣の人と同じ内容で時間が重なる予定は、同じ色にしてつなげる
+// 色を混ぜる（rの割合で2つ目の色に寄せる）
+const mix=(a,b,r)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.substr(i,2),16)*(1-r)+parseInt(b.substr(i,2),16)*r).toString(16).padStart(2,'0')).join('');
+// 2人の境目の色：色合いの中間を取り、明るさは保つ（にごらせない）
+function blend(a,b){
+  const hsl=c=>{const [r,g,bl]=[1,3,5].map(i=>parseInt(c.substr(i,2),16)/255), M=Math.max(r,g,bl), m=Math.min(r,g,bl), d=M-m, l=(M+m)/2;
+    const h=!d?0:M===r?((g-bl)/d+6)%6:M===g?(bl-r)/d+2:(r-g)/d+4;return [h*60,d?d/(1-Math.abs(2*l-1)):0,l]};
+  const x=hsl(a), y=hsl(b), turn=((y[0]-x[0]+540)%360)-180;
+  return 'hsl('+Math.round((x[0]+turn/2+360)%360)+' '+Math.round(Math.max(x[1],y[1])*100)+'% '+Math.round(Math.max(.62,(x[2]+y[2])/2)*100)+'%)';
+}
+// 人の色が基準。同じ人の予定でも内容が違えば、濃さを変えて見分ける
+const SHADES=[0,.5,.25,.68];
+function tone(who,text){
+  const texts=[...new Set(data.events.filter(v=>v.who===who||v.who===ALL).map(v=>v.text))];
+  return mix(color(who),'#ffffff',SHADES[Math.max(0,texts.indexOf(text))%SHADES.length]);
+}
+// 隣の人と同じ内容で時間が重なる予定は、色を混ぜてつなげる
 function dock(cols){
   const same=(a,b)=>a.text===b.text&&a.text!=='予定あり'&&a.s<b.e&&b.s<a.e;
   const pairs=[];
@@ -152,14 +167,20 @@ function dock(cols){
       group.forEach(v=>v.to=order.indexOf(v.lane));group.forEach(v=>v.lane=v.to);
     });
   });
-  const color_=new Map(), label=new Map();
-  const make=map=>{const find=v=>{while(map.get(v))v=map.get(v);return v};return {find,join:(a,b)=>{const x=find(a),y=find(b);if(x!==y)map.set(y,x)}}};
-  const c=make(color_), l=make(label);
-  pairs.forEach(([a,b])=>{c.join(a,b);if(a.lane===a.n-1&&b.lane===0){a.R=b.L=true;l.join(a,b)}});
-  // 色は一番左の人の色、文字はかたまりの一番上に1回だけ
+  const group=new Map();
+  const find=v=>{while(group.get(v))v=group.get(v);return v};
+  pairs.forEach(([a,b])=>{
+    if(a.lane!==a.n-1||b.lane!==0)return;
+    a.R=b.L=true;a.rc=b.lc=blend(a.own,b.own);
+    const x=find(a),y=find(b);if(x!==y)group.set(y,x);
+  });
+  // 文字はかたまりの一番上に1回だけ
   const all=cols.flat(), head=new Map();
-  all.forEach(v=>{const k=c.find(v);if(!k.tone)k.tone=color(v.who);v.tone=k.tone;const h=l.find(v);if(!head.get(h)||v.s<head.get(h).s)head.set(h,v)});
-  all.forEach(v=>v.label=head.get(l.find(v))===v);
+  all.forEach(v=>{
+    v.tone=v.lc||v.rc?'linear-gradient(90deg,'+(v.lc||v.own)+','+v.own+' 40%,'+v.own+' 60%,'+(v.rc||v.own)+')':v.own;
+    const h=find(v);if(!head.get(h)||v.s<head.get(h).s)head.set(h,v);
+  });
+  all.forEach(v=>v.label=head.get(find(v))===v);
 }
 // 長押し：予定の端を引くと時間を変え、真ん中を引くと移動。空いた所を引くと追加
 const SNAP=30, HOLD=450;
@@ -255,7 +276,7 @@ function dragEvent(b,v,i){
         if(mode!=='side')[s,e]=dragTimes(mode,v.s,v.e,delta);
         b.style.top=s*PX/60+'px';b.style.height=(e-s)*PX/60+'px';
         clear();plan=side?spread(v,i,colAt(px),side):{add:[],remove:[]};
-        plan.add.forEach(k=>{const g=el('div','ev ghost');g.style.background=b.style.background;g.style.top=b.style.top;g.style.height=b.style.height;cols[k].appendChild(g);ghosts.push(g)});
+        plan.add.forEach(k=>{const g=el('div','ev ghost');g.style.background=color(data.members[k]);g.style.top=b.style.top;g.style.height=b.style.height;cols[k].appendChild(g);ghosts.push(g)});
         plan.remove.forEach(k=>cols[k].querySelectorAll('.ev').forEach(n=>{if(n.dataset.text===v.src[0].text)n.classList.add('gone')}));
         const who=plan.add.length?'＋'+plan.add.map(k=>data.members[k]).join('・'):plan.remove.length?'−'+plan.remove.map(k=>data.members[k]).join('・'):'';
         tag.textContent=hm(s)+'〜'+hm(e)+(who?' '+who:'');
@@ -328,6 +349,7 @@ function calendar(main){
   const cols=Math.max(1,data.members.length);
   
   const laid=data.members.map(m=>lanes(merged(list.filter(v=>v.who===m||v.who===ALL))));
+  laid.forEach((col,i)=>col.forEach(v=>v.own=tone(data.members[i],v.text)));
   dock(laid);
   data.members.forEach((m,i)=>{
     const c=el('div','col');c.style.left=i*100/cols+'%';c.style.width=100/cols+'%';area.appendChild(c);
