@@ -6,7 +6,7 @@
 header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:5;padding:8px 12px}
 .days{display:flex;gap:18px;overflow-x:auto}.days button{flex:none}.days .addday b{color:#1a73e8}.days button{border:0;background:none;text-align:center;font-size:12px;color:#70757a}
 .days b{display:block;font-size:24px;font-weight:400;width:42px;line-height:42px;border-radius:50%;color:#3c4043}
-.days .gap{flex:none;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 10px;border-left:2px dashed #9aa0a6;border-right:2px dashed #9aa0a6;color:#70757a;font-size:18px;line-height:1.2}.days .gap small{font-size:11px;white-space:nowrap}
+.days .gap{flex:none;align-self:stretch;border-left:2px dashed #9aa0a6}
 .days .on b{background:#1a73e8;color:#fff}
 #now{font-size:13px;margin-top:4px}
 #grid{position:relative;height:1180px;margin-top:8px}
@@ -331,9 +331,9 @@ function nowInfo(){
 function header(){
   const box=$('#days'), months=new Set(dayList().map(d=>dateOf(d).getUTCMonth()));box.textContent='';
   dayList().forEach((d,i)=>{
-    // 日付が続いていないところは、点線と空いた日数で区切る
+    // 日付が続いていないところは、点線1本で区切る
     const skip=i?d-dayList()[i-1]-1:0;
-    if(skip>0){const g=el('div','gap','⋯');g.appendChild(el('small',null,skip+'日あき'));box.appendChild(g)}
+    if(skip>0){const g=el('div','gap');g.title=skip+'日あき';box.appendChild(g)}
     const x=el('button',d===day?'on':'',(months.size>1?(dateOf(d).getUTCMonth()+1)+'月 ':'')+wd(d));x.type='button';x.appendChild(el('b',null,String(dateOf(d).getUTCDate())));x.onclick=()=>{day=d;view='cal';render()};box.appendChild(x)});
   const add=el('button','addday','日付');add.type='button';add.appendChild(el('b',null,'＋'));add.onclick=dayDialog;box.appendChild(add);
   const n=nowInfo();
