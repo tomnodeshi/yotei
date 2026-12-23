@@ -25,7 +25,10 @@ nav button{flex:1;border:0;background:none;padding:16px;font-size:15px;color:#70
 #plus{position:fixed;right:18px;bottom:76px;width:58px;height:58px;border:0;border-radius:16px;background:#d3e3fd;color:#0842a0;font-size:32px;box-shadow:0 3px 8px #0004;z-index:6}
 #mic{position:fixed;right:18px;bottom:144px;width:58px;height:58px;border:0;border-radius:16px;background:#1a73e8;font-size:26px;box-shadow:0 3px 8px #0004;z-index:6}
 textarea{width:100%;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:8px}
-.col{position:absolute;top:0;bottom:0;border-left:1px solid #e3e3e3}
+.col{position:absolute;top:0;bottom:0;border-left:1px solid #70757a}
+#grid{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.ev.drag{opacity:.85;box-shadow:0 4px 12px #0006;z-index:4;overflow:visible}.ev .tm{display:inline-block;background:#202124;color:#fff;border-radius:4px;padding:0 4px;font-size:12px;white-space:nowrap}
+.ev.new{background:#1a73e8cc;left:0;width:100%}
 .ev .t{font-size:11px}.ev.dl{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0;z-index:1}.ev.dr{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0;z-index:1}
 #names{overflow:hidden;margin:6px -12px -8px}.row{display:flex;padding:4px 6px 4px 48px;font-size:13px;font-weight:700}.hs{width:34px;flex:none}.nm{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
 dialog{border:0;border-radius:16px;width:92%;max-width:400px;padding:16px;box-shadow:0 8px 30px #0005}
@@ -158,6 +161,94 @@ function dock(cols){
   all.forEach(v=>{const k=c.find(v);if(!k.tone)k.tone=color(v.who);v.tone=k.tone;const h=l.find(v);if(!head.get(h)||v.s<head.get(h).s)head.set(h,v)});
   all.forEach(v=>v.label=head.get(l.find(v))===v);
 }
+// 長押し：予定の端を引くと時間を変え、真ん中を引くと移動。空いた所を引くと追加
+const SNAP=30, HOLD=450;
+let holding=false, noClick=0;
+const snap=m=>Math.round(m/SNAP)*SNAP, clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+function dragTimes(mode,s,e,delta){
+  if(mode==='move'){const d=clamp(snap(delta),-s,1440-e);return [s+d,e+d]}
+  if(mode==='top')return [clamp(snap(s+delta),0,e-SNAP),e];
+  return [s,clamp(snap(e+delta),s+SNAP,1440)];
+}
+function longPress(node,begin){
+  const start=(x,y,touch)=>{
+    let timer=0, drag=null, last=y, scroller=0;
+    const top0=scrollY, y0=y;
+    const point=ev=>touch?ev.touches[0]||ev.changedTouches[0]:ev;
+    const update=()=>{if(drag)drag.move((last+scrollY-y0-top0)*60/PX)};
+    const move=ev=>{
+      const p=point(ev);last=p.clientY;
+      if(drag){ev.preventDefault();update()}
+      else if(Math.hypot(p.clientX-x,p.clientY-y)>8)finish(false);
+    };
+    const finish=save=>{
+      clearTimeout(timer);clearInterval(scroller);
+      removeEventListener(touch?'touchmove':'mousemove',move);
+      removeEventListener(touch?'touchend':'mouseup',up);
+      if(touch)removeEventListener('touchcancel',cancel);
+      if(drag){const d=drag;drag=null;holding=false;noClick=Date.now()+600;d.end(save)}
+    };
+    const up=ev=>{if(drag&&ev.cancelable)ev.preventDefault();finish(true)}, cancel=()=>finish(false);
+    timer=setTimeout(()=>{
+      if(!node.isConnected){finish(false);return}
+      holding=true;drag=begin(y0);if(navigator.vibrate)navigator.vibrate(20);
+      // 画面の上下の端まで引いたら自動で送る
+      scroller=setInterval(()=>{const h=document.querySelector('header').getBoundingClientRect().bottom;const step=last<h+30?-12:last>innerHeight-90?12:0;if(step){scrollBy(0,step);update()}},30);
+      update();
+    },HOLD);
+    addEventListener(touch?'touchmove':'mousemove',move,{passive:false});
+    addEventListener(touch?'touchend':'mouseup',up,{passive:false});
+    if(touch)addEventListener('touchcancel',cancel);
+  };
+  node.addEventListener('touchstart',ev=>{ev.stopPropagation();if(ev.touches.length===1)start(ev.touches[0].clientX,ev.touches[0].clientY,true)},{passive:true});
+  // スマホがまねて出すマウス操作は無視する
+  let touched=0;node.addEventListener('touchend',()=>touched=Date.now());
+  node.addEventListener('mousedown',ev=>{ev.stopPropagation();if(ev.button===0&&Date.now()-touched>800)start(ev.clientX,ev.clientY,false)});
+  node.addEventListener('contextmenu',ev=>ev.preventDefault());
+}
+function saveTimes(v,s,e){
+  const old=v.src[0], next={id:old.id,who:old.who,day:old.day,s,e,text:old.text};
+  if(v.src.length>1){
+    // 同じ内容が重なって1つに見えている予定は、まとめて置きかえる
+    const ids=v.src.map(x=>x.id), add={...next,id:newId()};
+    call('applyChanges',ids,[add]);
+    data.events=data.events.filter(x=>!ids.includes(x.id)).concat(add);
+  }else{
+    call('saveEvent',next);
+    data.events=data.events.map(x=>x.id===old.id?next:x);
+  }
+  render();
+}
+function dragEvent(b,v){
+  longPress(b,y=>{
+    const r=b.getBoundingClientRect(), edge=Math.min(18,r.height/3);
+    const mode=y-r.top<=edge?'top':r.bottom-y<=edge?'bottom':'move';
+    let s=v.s,e=v.e;
+    const tag=el('span','tm');b.classList.add('drag');b.prepend(tag);
+    return {
+      move(delta){[s,e]=dragTimes(mode,v.s,v.e,delta);b.style.top=s*PX/60+'px';b.style.height=(e-s)*PX/60+'px';tag.textContent=hm(s)+'〜'+hm(e)},
+      end(save){if(save&&(s!==v.s||e!==v.e))saveTimes(v,s,e);else render()}
+    };
+  });
+}
+function dragNew(col,who){
+  longPress(col,y=>{
+    const from=clamp(Math.floor((y-col.getBoundingClientRect().top)*60/PX/SNAP)*SNAP,0,1440-SNAP), y0=y+scrollY;
+    const b=el('div','ev new'), tag=el('span','tm');b.appendChild(tag);col.appendChild(b);
+    let s=from,e=from+60>1440?1440:from+60;
+    return {
+      move(delta){
+        // 少ししか動かさないときは1時間
+        const to=from+snap(delta);
+        if(Math.abs(delta)<SNAP/2){s=from;e=Math.min(1440,from+60)}
+        else if(to>=from){s=from;e=clamp(to,from+SNAP,1440)}
+        else{s=clamp(to,0,from);e=from+SNAP}
+        b.style.top=s*PX/60+'px';b.style.height=(e-s)*PX/60+'px';tag.textContent=hm(s)+'〜'+hm(e);
+      },
+      end(save){b.remove();if(save)edit(null,{who,s,e})}
+    };
+  });
+}
 function nowInfo(){
   const t=new Date(Date.now()+9*3600e3), today=Math.floor((t.getTime()-BASE)/864e5);
   return {day:dayList().includes(today)?today:0, min:t.getUTCHours()*60+t.getUTCMinutes()};
@@ -189,12 +280,13 @@ function calendar(main){
   dock(laid);
   data.members.forEach((m,i)=>{
     const c=el('div','col');c.style.left=i*100/cols+'%';c.style.width=100/cols+'%';area.appendChild(c);
+    dragNew(c,m);
     laid[i].forEach(v=>{
       const b=el('div','ev'+(v.L?' dl':'')+(v.R?' dr':''));b.style.background=v.tone;
       b.style.top=v.s*PX/60+'px';b.style.height=Math.max(22,(v.e-v.s)*PX/60)+'px';
       b.style.left=v.L?'-1px':v.lane*100/v.n+'%';b.style.width=v.L?'calc('+100/v.n+'% + 1px)':100/v.n+'%';
       if(v.label)b.appendChild(el('b',null,v.text));else b.setAttribute('aria-label',v.text);
-      b.onclick=()=>edit(v.src[0]);c.appendChild(b);
+      b.onclick=()=>{if(Date.now()>noClick)edit(v.src[0])};dragEvent(b,v);c.appendChild(b);
     });
   });
   g.appendChild(area);
@@ -205,12 +297,13 @@ function select(options,value){const s=el('select');options.forEach(o=>{const x=
 function field(parent,title,input){const l=el('label',null,title);l.appendChild(input);parent.appendChild(l);return input}
 function button(parent,text,cls,fn){const b=el('button','btn '+cls,text);b.type='button';b.style.marginRight='8px';b.onclick=fn;parent.appendChild(b);return b}
 const names=()=>data.members.map(m=>[m,m]);
-function edit(v){
+function edit(v,preset){
   const d=$('#dlg');d.textContent='';d.appendChild(el('b',null,v?'予定を直す':'予定を追加'));
-  const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],v&&v.who));
+  const p0=v||preset;
+  const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],p0&&p0.who));
   const dd=field(d,'日にち',select(dayOptions(v?v.day:day),v?v.day:day));
-  const s=field(d,'開始',select(timeOptions(1430,v?v.s:1080),v?v.s:1080));
-  const e=field(d,'終了',select(timeOptions(2160,v?v.e:1140,10),v?v.e:1140));
+  const s=field(d,'開始',select(timeOptions(1430,p0?p0.s:1080),p0?p0.s:1080));
+  const e=field(d,'終了',select(timeOptions(2160,p0?p0.e:1140,10),p0?p0.e:1140));
   const tx=field(d,'内容（例：バイト、帰宅）',el('input'));tx.value=v?v.text:'';tx.maxLength=60;
   button(d,'保存','',()=>{
     if(+s.value>=+e.value){alert('終了は開始より後にしてください');return}
@@ -711,7 +804,7 @@ start();
 // 他の人の変更を取り込む（30秒ごと、と画面に戻ったとき。入力中は待つ）
 function refresh(){
   const a=document.activeElement;
-  if(!data||busy||$('#dlg').open||(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||[...$('#main').querySelectorAll('input')].some(i=>i.value))return;
+  if(!data||busy||holding||$('#dlg').open||(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||[...$('#main').querySelectorAll('input')].some(i=>i.value))return;
   busy=true;
   queue=queue.then(()=>api('load',[])).then(d=>{data=d;render()}).catch(()=>{}).finally(()=>{busy=waiting>0});
 }
