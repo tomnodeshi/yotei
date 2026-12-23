@@ -443,6 +443,14 @@ function known(r){
 function applyAI(commands,said){
   const toMin=v=>{const m=/^(\d{1,2}):(\d{2})$/.exec(v||'');return m?Math.min(1440,+m[1]*60+ +m[2]):null};
   const items=[], lack=new Set(), days=[...dayList()];let members=[...data.members];
+  // 「終日」「すべての日時」などは、AIの読み取りが抜けても必ず反映する
+  const allDay=/終日|一日中|1日中|丸一日|(全て|すべて|全部)の?(時刻|時間|日時)/.test(said);
+  if(allDay)commands=commands.map(c=>(c.action==='add'&&!c.start&&!c.end)?{...c,start:'00:00',end:'24:00'}:c);
+  const adds=commands.filter(c=>c.action==='add');
+  if(/(全て|すべて|全部)の日|全日程|毎日|両日/.test(said)&&new Set(adds.map(c=>[c.title,c.start,c.end].join('|'))).size===1){
+    const whos=[...new Set(adds.flatMap(c=>c.who))];
+    commands=[...commands.filter(c=>c.action!=='add'),...days.map(d=>({...adds[0],who:whos,day:d}))];
+  }
   const list=commands.map(c=>{
     const s0=toMin(c.start), s=s0==null?null:Math.min(1430,s0);let e=toMin(c.end);
     if(e!=null&&s!=null)e=endAfter(s,e);
