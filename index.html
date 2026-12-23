@@ -140,12 +140,13 @@ function lanes(list){
 }
 // 色を混ぜる（rの割合で2つ目の色に寄せる）
 const mix=(a,b,r)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.substr(i,2),16)*(1-r)+parseInt(b.substr(i,2),16)*r).toString(16).padStart(2,'0')).join('');
-// 2人の境目の色：色合いの中間を取り、明るさは保つ（にごらせない）
-function blend(a,b){
+// 何人かの色を混ぜて1色にする：色合いの中間を取り、明るさは保つ（にごらせない）
+function blend(colors){
   const hsl=c=>{const [r,g,bl]=[1,3,5].map(i=>parseInt(c.substr(i,2),16)/255), M=Math.max(r,g,bl), m=Math.min(r,g,bl), d=M-m, l=(M+m)/2;
     const h=!d?0:M===r?((g-bl)/d+6)%6:M===g?(bl-r)/d+2:(r-g)/d+4;return [h*60,d?d/(1-Math.abs(2*l-1)):0,l]};
-  const x=hsl(a), y=hsl(b), turn=((y[0]-x[0]+540)%360)-180;
-  return 'hsl('+Math.round((x[0]+turn/2+360)%360)+' '+Math.round(Math.max(x[1],y[1])*100)+'% '+Math.round(Math.max(.62,(x[2]+y[2])/2)*100)+'%)';
+  const list=colors.map(hsl), sum=f=>list.reduce((s,x)=>s+f(x),0);
+  const h=Math.atan2(sum(x=>Math.sin(x[0]*Math.PI/180)),sum(x=>Math.cos(x[0]*Math.PI/180)))*180/Math.PI;
+  return 'hsl('+Math.round((h+360)%360)+' '+Math.round(Math.max(...list.map(x=>x[1]))*100)+'% '+Math.round(Math.max(.64,sum(x=>x[2])/list.length)*100)+'%)';
 }
 // 人の色が基準。同じ人の予定でも内容が違えば、濃さを変えて見分ける
 const SHADES=[0,.5,.25,.68];
@@ -171,16 +172,22 @@ function dock(cols){
   const find=v=>{while(group.get(v))v=group.get(v);return v};
   pairs.forEach(([a,b])=>{
     if(a.lane!==a.n-1||b.lane!==0)return;
-    a.R=b.L=true;a.rc=b.lc=blend(a.own,b.own);
+    a.R=b.L=true;
     const x=find(a),y=find(b);if(x!==y)group.set(y,x);
   });
   // 文字はかたまりの一番上に1回だけ
   const all=cols.flat(), head=new Map();
+  const members=new Map();
   all.forEach(v=>{
-    v.tone=v.lc||v.rc?'linear-gradient(90deg,'+(v.lc||v.own)+','+v.own+' 40%,'+v.own+' 60%,'+(v.rc||v.own)+')':v.own;
     const h=find(v);if(!head.get(h)||v.s<head.get(h).s)head.set(h,v);
+    if(!members.has(h))members.set(h,[]);members.get(h).push(v);
   });
-  all.forEach(v=>v.label=head.get(find(v))===v);
+  // かたまりは全体を同じ1色に（「みんな」の予定は決まった色）
+  all.forEach(v=>{
+    const list=members.get(find(v));
+    v.tone=v.who===ALL?'#c3cbd6':list.length>1?blend(list.map(x=>x.own)):v.own;
+    v.label=head.get(find(v))===v;
+  });
 }
 // 長押し：予定の端を引くと時間を変え、真ん中を引くと移動。空いた所を引くと追加
 const SNAP=30, HOLD=450;
