@@ -20,6 +20,7 @@ header{position:sticky;top:0;background:#fff;box-shadow:0 1px 5px #0003;z-index:
 .page{padding:12px}.card{border:1px solid #e3e3e3;border-radius:10px;padding:10px;margin-bottom:8px}
 small{color:#70757a}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#fff;border-top:1px solid #ddd;z-index:6}
+#undo{position:fixed;left:12px;bottom:68px;display:flex;background:#323232;border-radius:24px;box-shadow:0 2px 8px #0005;z-index:7}#undo[hidden]{display:none}#undo button{border:0;background:none;color:#fff;padding:12px 16px;font-size:15px}
 nav button{flex:1;border:0;background:none;padding:16px;font-size:15px;color:#70757a}nav .on{color:#1a73e8;font-weight:700}
 #plus{position:fixed;right:18px;bottom:76px;width:58px;height:58px;border:0;border-radius:16px;background:#d3e3fd;color:#0842a0;font-size:32px;box-shadow:0 3px 8px #0004;z-index:6}
 #mic{position:fixed;right:18px;bottom:144px;width:58px;height:58px;border:0;border-radius:16px;background:#1a73e8;font-size:26px;box-shadow:0 3px 8px #0004;z-index:6}
@@ -38,6 +39,7 @@ input,select{width:100%;font-size:16px;padding:8px;margin-top:2px;border:1px sol
 <button id="mic" aria-label="話して入力">🎤</button>
 <button id="plus" aria-label="予定を追加">＋</button>
 <nav><button data-v="cal">予定</button><button data-v="msg">連絡</button><button data-v="map">場所</button></nav>
+<div id="undo" hidden><button type="button" id="undoBtn">↩ 元に戻す</button><button type="button" id="undoX" aria-label="閉じる">×</button></div>
 <dialog id="dlg"></dialog>
 <script>
 let HOUSE='家';
@@ -45,7 +47,12 @@ const ALL='みんな', PX=48, COLORS=['#039be5','#d50000','#0b8043','#8e24aa','#
 let data=null, day=27, view='cal', busy=false;
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-const hm=m=>Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
+const hm=m=>m>1440?'翌'+hm(m-1440):Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
+// 終了が開始より前のとき：午後の意味ならその日、そうでなければ翌日
+const endAfter=(s,e)=>e>s?e:(e+720>s&&e+720<=1440?e+720:(e>=720&&e<1440?e-720:e%1440)+1440);
+// 日付をまたぐ予定は27日分と28日分に分ける（28日は24時まで）
+const splitDays=list=>list.flatMap(v=>v.e<=1440?[v]:v.day===27?[{...v,e:1440},{...v,id:'',day:28,s:0,e:v.e-1440}]:[{...v,e:1440}]);
+const newId=()=>'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const color=w=>w===ALL?'#5f6368':COLORS[Math.max(0,data.members.indexOf(w))%COLORS.length];
 const API='https://script.google.com/macros/s/AKfycbzCfzY_1zJ3WxZJyOf3RNMrga7aS2GeyjqN-G3LHxKlGCGFyAoGW8NGniHBzu2Pm4cg1Q/exec';
 // 合言葉はリンクの #k= から読む（コードには書かない）
@@ -63,11 +70,37 @@ async function api(fn,args){
   return j.data;
 }
 let queue=Promise.resolve(), waiting=0;
-function call(fn,...args){
+function send(fn,args,done){
   waiting++;busy=true;
-  queue=queue.then(()=>api(fn,args)).then(d=>{data=d;render()})
+  queue=queue.then(()=>api(fn,args)).then(d=>{data=d;render();if(done)done()})
     .catch(e=>alert('保存・読み込みに失敗しました：'+e.message))
     .finally(()=>{busy=--waiting>0});
+}
+// その操作を取り消すための操作（自分がした変更だけを戻す）
+function inverse(fn,args){
+  const byId=ids=>data.events.filter(v=>ids.includes(v.id)).map(v=>({...v}));
+  if(fn==='saveEvents'){const ids=args[0].map(v=>v.id), old=byId(ids);return ['applyChanges',[ids.filter(i=>!old.some(v=>v.id===i)),old]]}
+  if(fn==='applyChanges')return ['applyChanges',[args[1].map(v=>v.id),byId(args[0])]];
+  if(fn==='deleteEvent')return ['applyChanges',[[],byId([args[0]])]];
+  if(fn==='addMember')return data.members.includes(args[0])?null:['removeMember',[args[0]]];
+  if(fn==='removeMember')return ['addMember',[args[0]]];
+  if(fn==='renameMember')return ['renameMember',[args[1],args[0]]];
+  if(fn==='addMessage')return ['deleteMessage',['',args[0],args[1]]];
+  if(fn==='deleteMessage')return ['addMessage',[args[1],args[2]]];
+  return null;
+}
+let batch=null, undoOps=null;
+function showUndo(ops){undoOps=ops;$('#undo').hidden=!ops}
+function call(fn,...args){
+  const withId=list=>splitDays(list).map(v=>({...v,id:v.id||newId()}));
+  if(fn==='saveEvent'){fn='saveEvents';args=[[args[0]]]}
+  if(fn==='saveEvents')args=[withId(args[0])];
+  if(fn==='applyChanges')args=[args[0],withId(args[1])];
+  const back=inverse(fn,args);
+  // 一度の確認でまとめて行った操作は、まとめて元に戻す
+  if(!batch){batch=[];setTimeout(()=>batch=null,0)}
+  const ops=batch;
+  send(fn,args,()=>{if(back){ops.push(back);showUndo(ops)}});
 }
 // 同じ人の同じ内容が続くときは1つにまとめる
 function merged(list){
@@ -137,7 +170,7 @@ function edit(v){
   const who=field(d,'誰の予定？',select([...names(),[ALL,ALL],[HOUSE,HOUSE+'（使えない時間）']],v&&v.who));
   const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],v?v.day:day));
   const s=field(d,'開始',select(timeOptions(1430,v?v.s:1080),v?v.s:1080));
-  const e=field(d,'終了',select(timeOptions(1440,v?v.e:1140,10),v?v.e:1140));
+  const e=field(d,'終了',select(timeOptions(2160,v?v.e:1140,10),v?v.e:1140));
   const tx=field(d,'内容（例：バイト、帰宅）',el('input'));tx.value=v?v.text:'';tx.maxLength=60;
   button(d,'保存','',()=>{
     if(+s.value>=+e.value){alert('終了は開始より後にしてください');return}
@@ -184,7 +217,7 @@ function parseSpeech(input, members, defDay, today){
   let s=null,e=null,oneTime=times.length===1;
   if(times.length){
     s=Math.min(1410,minutes(times[0]));
-    if(times[1]){e=minutes(times[1],true);if(e<=s)e=e+720>s&&e+720<=1440?e+720:1440}
+    if(times[1]){e=endAfter(s,minutes(times[1],true))}
     else e=Math.min(1440,s+60);
     times.forEach(x=>t=t.replace(x.raw,' '));
   }
@@ -374,7 +407,7 @@ function applyAI(commands,said){
   const items=[], lack=new Set();let members=[...data.members];
   const list=commands.map(c=>{
     const s0=toMin(c.start), s=s0==null?null:Math.min(1430,s0);let e=toMin(c.end);
-    if(e!=null&&s!=null&&e<=s)e=e+720>s&&e+720<=1440?e+720:1440;
+    if(e!=null&&s!=null){e=endAfter(s,e);if(c.day===28||(c.day!==27&&day===28))e=Math.min(1440,e)}
     const saidDay=c.day===27||c.day===28;
     return {...c,day:saidDay?c.day:day,saidDay,s,e:s==null?null:(e==null?Math.min(1440,s+60):e),oneTime:e==null,text:(c.title||'').trim(),said};
   });
@@ -505,7 +538,7 @@ function check(r,said){
   const boxes=[...data.members,ALL,HOUSE].map(m=>{const w=el('label',null,' '+m),c=el('input');c.type='checkbox';c.value=m;c.checked=r.who.includes(m);c.style.width='auto';w.prepend(c);d.appendChild(w);return c});
   const dd=field(d,'日にち',select([[27,'27日（日）'],[28,'28日（月）']],r.day));
   const s=field(d,'開始',select(timeOptions(1410,r.s),r.s));
-  const e=field(d,'終了',select(timeOptions(1440,r.e,30),r.e));
+  const e=field(d,'終了',select(timeOptions(2160,r.e,30),r.e));
   const tx=field(d,'内容',el('input'));tx.value=r.text;tx.maxLength=60;
   button(d,'登録','',()=>{
     const who=boxes.filter(c=>c.checked).map(c=>c.value);
@@ -543,13 +576,14 @@ function openHouse(r,said){
   button(d,'話し直す','sub',()=>{d.close();voice()});
 }
 function messages(main){
+  const del=m=>{if(confirm('この連絡を削除しますか？\n'+m.who+'：'+m.text))call('deleteMessage',m.at,m.who,m.text)};
   const p=el('div','page');
   const who=field(p,'名前',select(names(),localStorageGet()));
   const tx=field(p,'ひとこと（例：10分遅れます）',el('input'));tx.maxLength=200;
   button(p,'送る','',()=>{if(!tx.value.trim())return;try{localStorage.setItem('me',who.value)}catch(e){}
     if(!online)data.messages.push({at:'今',who:who.value,text:tx.value});const t=tx.value;tx.value='';call('addMessage',who.value,t)});
   p.appendChild(el('p'));
-  [...data.messages].reverse().forEach(m=>{const c=el('div','card');c.appendChild(el('small',null,m.at+'　'+m.who));c.appendChild(el('div',null,m.text));p.appendChild(c)});
+  [...data.messages].reverse().forEach(m=>{const c=el('div','card');c.appendChild(el('small',null,m.at+'　'+m.who));c.appendChild(el('div',null,m.text));button(c,'削除','sub',()=>del(m));p.appendChild(c)});
   main.appendChild(p);
 }
 function localStorageGet(){try{return localStorage.getItem('me')||undefined}catch(e){}}
@@ -581,6 +615,8 @@ addEventListener('scroll',()=>{const r=$('#names').firstChild;if(r)r.style.trans
 function toMorning(){window.scrollTo(0,8*PX)}
 $('#d27').onclick=()=>{day=27;view='cal';render()};$('#d28').onclick=()=>{day=28;view='cal';render()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;render();if(view==='cal')toMorning();else window.scrollTo(0,0)});
+$('#undoBtn').onclick=()=>{const ops=(undoOps||[]).slice().reverse();showUndo(null);ops.forEach(o=>send(o[0],o[1]))};
+$('#undoX').onclick=()=>showUndo(null);
 $('#mic').onclick=()=>{if(data)voice()};
 $('#plus').onclick=()=>{if(data)edit(null)};
 function start(){
@@ -589,6 +625,14 @@ function start(){
     .catch(e=>$('#now').textContent='読み込めませんでした：'+e.message);
 }
 start();
-// 30秒ごとに他の人の変更を取り込む（入力中は待つ）
-setInterval(()=>{if(data&&!busy&&!$('#dlg').open&&view==='cal')call('load')},30000);
+// 他の人の変更を取り込む（30秒ごと、と画面に戻ったとき。入力中は待つ）
+function refresh(){
+  const a=document.activeElement;
+  if(!data||busy||$('#dlg').open||(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||[...$('#main').querySelectorAll('input')].some(i=>i.value))return;
+  busy=true;
+  queue=queue.then(()=>api('load',[])).then(d=>{data=d;render()}).catch(()=>{}).finally(()=>{busy=waiting>0});
+}
+setInterval(refresh,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+addEventListener('pageshow',e=>{if(e.persisted)refresh()});
 </script></body></html>
