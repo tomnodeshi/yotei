@@ -46,7 +46,7 @@ input,select{width:100%;font-size:16px;padding:8px;margin-top:2px;border:1px sol
 <dialog id="dlg"></dialog>
 <script>
 let HOUSE='家';
-const ALL='みんな', PX=48, COLORS=['#29b6f6','#ff6b6b','#4cd47a','#b58cff','#ffa53d','#ff7ac8','#2fd6c3','#ffd43b'];
+const ALL='みんな', PX=48, COLORS=['#86b4d4','#dd9b9b','#93c19f','#b4a5d3','#e0b184','#d4a4c0','#8bc0b9','#cdbf85'];
 let data=null, day=27, view='cal', busy=false;
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -141,8 +141,8 @@ function lanes(list){
 // 色を白に寄せて薄くする（r=寄せる割合）
 const pale=(c,r)=>'#'+[1,3,5].map(i=>Math.round(parseInt(c.substr(i,2),16)*(1-r)+255*r).toString(16).padStart(2,'0')).join('');
 // 2人以上の予定の色（名前の色とは別）
-const SHARED=['#ffe14d','#ff8ad0','#c3e84a','#40e0d0'];
-const similar=(a,b)=>Math.hypot(...[1,3,5].map(i=>parseInt(a.substr(i,2),16)-parseInt(b.substr(i,2),16)))<100;
+const SHARED=['#d6c787','#d4a4c0','#b3c58c','#8bc0b9'];
+const similar=(a,b)=>Math.hypot(...[1,3,5].map(i=>parseInt(a.substr(i,2),16)-parseInt(b.substr(i,2),16)))<60;
 // 隣の人と同じ内容で時間が重なる予定は、色を混ぜてつなげる
 function dock(cols){
   const same=(a,b)=>a.text===b.text&&a.text!=='予定あり'&&a.s<b.e&&b.s<a.e;
@@ -177,7 +177,7 @@ function dock(cols){
   [...blocks.values()].sort((a,b)=>first(a)-first(b)).forEach(list=>{
     const v0=list[0];
     const choices=list.some(v=>v.who===ALL)?['#c3cbd6']
-      :list.length>1?SHARED:[0,.65,.35].map(r=>pale(color(data.members[v0.col]),r));
+      :list.length>1?SHARED:[0,.5,.25].map(r=>pale(color(data.members[v0.col]),r));
     const near=done.filter(d=>touch(list,d.list)).map(d=>d.tone);
     const tone=choices.find(c=>!near.some(n=>similar(c,n)))||choices[0];
     list.forEach(v=>v.tone=tone);done.push({list,tone});
@@ -857,7 +857,7 @@ function render(){
   const main=$('#main');main.textContent='';
   const nm=$('#names');nm.textContent='';nm.hidden=view!=='cal';
   const row=el('div','row');row.appendChild(el('span','hs','家'));
-  data.members.forEach(m=>{const x=el('span','nm',m);x.style.color=color(m);row.appendChild(x)});
+  data.members.forEach(m=>{const x=el('span','nm',m);x.style.color=color(m);x.style.filter='brightness(.8) saturate(1.3)';row.appendChild(x)});
   nm.appendChild(row);
   ({cal:calendar,msg:messages,map:places})[view](main);
   $('#plus').hidden=$('#mic').hidden=view!=='cal';
