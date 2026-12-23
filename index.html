@@ -26,7 +26,7 @@ nav button{flex:1;border:0;background:none;padding:16px;font-size:15px;color:#70
 #mic{position:fixed;right:18px;bottom:144px;width:58px;height:58px;border:0;border-radius:16px;background:#1a73e8;font-size:26px;box-shadow:0 3px 8px #0004;z-index:6}
 textarea{width:100%;font-size:16px;padding:8px;border:1px solid #ccc;border-radius:8px}
 .col{position:absolute;top:0;bottom:0;border-left:1px solid #e3e3e3}
-.ev .t{font-size:11px}
+.ev .t{font-size:11px}.ev.dl{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0;z-index:1}.ev.dr{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0;z-index:1}
 #names{overflow:hidden;margin:6px -12px -8px}.row{display:flex;padding:4px 6px 4px 48px;font-size:13px;font-weight:700}.hs{width:34px;flex:none}.nm{flex:1;text-align:center;overflow:hidden;white-space:nowrap}
 dialog{border:0;border-radius:16px;width:92%;max-width:400px;padding:16px;box-shadow:0 8px 30px #0005}
 label{display:block;font-size:13px;margin-top:10px}
@@ -127,13 +127,36 @@ function merged(list){
 function lanes(list){
   list.sort((a,b)=>a.s-b.s||b.e-a.e);
   let group=[],ends=[],until=0;
-  const close=()=>{group.forEach(v=>v.n=ends.length);group=[];ends=[]};
+  let id=0;const close=()=>{group.forEach(v=>{v.n=ends.length;v.g=id});id++;group=[];ends=[]};
   list.forEach(v=>{
     if(v.s>=until)close();
     let i=ends.findIndex(t=>t<=v.s);if(i<0)i=ends.length;
     ends[i]=v.e;v.lane=i;group.push(v);until=Math.max(until,v.e);
   });
   close();return list;
+}
+// 隣の人と同じ内容で時間が重なる予定は、同じ色にしてつなげる
+function dock(cols){
+  const same=(a,b)=>a.text===b.text&&a.text!=='予定あり'&&a.s<b.e&&b.s<a.e;
+  const pairs=[];
+  cols.forEach((col,i)=>col.forEach(a=>(cols[i+1]||[]).forEach(b=>{if(same(a,b))pairs.push([a,b])})));
+  // つながる側に予定が寄るように、重なった予定の左右の並びを入れ替える
+  cols.forEach((col,i)=>{
+    [...new Set(col.map(v=>v.g))].forEach(g=>{
+      const group=col.filter(v=>v.g===g), score=Array(group[0].n).fill(0);
+      pairs.forEach(([a,b])=>{if(group.includes(a))score[a.lane]+=1;if(group.includes(b))score[b.lane]-=1});
+      const order=score.map((s,l)=>l).sort((x,y)=>score[x]-score[y]||x-y);
+      group.forEach(v=>v.to=order.indexOf(v.lane));group.forEach(v=>v.lane=v.to);
+    });
+  });
+  const color_=new Map(), label=new Map();
+  const make=map=>{const find=v=>{while(map.get(v))v=map.get(v);return v};return {find,join:(a,b)=>{const x=find(a),y=find(b);if(x!==y)map.set(y,x)}}};
+  const c=make(color_), l=make(label);
+  pairs.forEach(([a,b])=>{c.join(a,b);if(a.lane===a.n-1&&b.lane===0){a.R=b.L=true;l.join(a,b)}});
+  // 色は一番左の人の色、文字はかたまりの一番上に1回だけ
+  const all=cols.flat(), head=new Map();
+  all.forEach(v=>{const k=c.find(v);if(!k.tone)k.tone=color(v.who);v.tone=k.tone;const h=l.find(v);if(!head.get(h)||v.s<head.get(h).s)head.set(h,v)});
+  all.forEach(v=>v.label=head.get(l.find(v))===v);
 }
 function nowInfo(){
   const t=new Date(Date.now()+9*3600e3), today=Math.floor((t.getTime()-BASE)/864e5);
@@ -162,13 +185,15 @@ function calendar(main){
   const area=el('div');area.id='area';
   const cols=Math.max(1,data.members.length);
   
+  const laid=data.members.map(m=>lanes(merged(list.filter(v=>v.who===m||v.who===ALL))));
+  dock(laid);
   data.members.forEach((m,i)=>{
     const c=el('div','col');c.style.left=i*100/cols+'%';c.style.width=100/cols+'%';area.appendChild(c);
-    lanes(merged(list.filter(v=>v.who===m||v.who===ALL))).forEach(v=>{
-      const b=el('div','ev');b.style.background=color(v.who);
+    laid[i].forEach(v=>{
+      const b=el('div','ev'+(v.L?' dl':'')+(v.R?' dr':''));b.style.background=v.tone;
       b.style.top=v.s*PX/60+'px';b.style.height=Math.max(22,(v.e-v.s)*PX/60)+'px';
-      b.style.left=v.lane*100/v.n+'%';b.style.width=100/v.n+'%';
-      b.appendChild(el('b',null,v.text));
+      b.style.left=v.L?'-1px':v.lane*100/v.n+'%';b.style.width=v.L?'calc('+100/v.n+'% + 1px)':100/v.n+'%';
+      if(v.label)b.appendChild(el('b',null,v.text));else b.setAttribute('aria-label',v.text);
       b.onclick=()=>edit(v.src[0]);c.appendChild(b);
     });
   });
